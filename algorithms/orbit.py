@@ -62,11 +62,11 @@ def position_samples(scf, variables, timeout):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("Timed out waiting for position telemetry.")
+                raise TimeoutError("No telemetry packets received (radio link problem?).")
             try:
                 sample = samples.get(timeout=remaining)
             except Empty as exc:
-                raise TimeoutError("Timed out waiting for position telemetry.") from exc
+                raise TimeoutError("No telemetry packets received (radio link problem?).") from exc
             if isinstance(sample, Exception):
                 raise sample
             yield sample
@@ -78,13 +78,23 @@ def position_samples(scf, variables, timeout):
         log_config.delete()
 
 
-def wait_for_position_estimate(scf, timeout=10.0):
+def wait_for_position_estimate(
+    scf, timeout=10.0, variables=("kalman.varPX", "kalman.varPY", "kalman.varPZ")
+):
     """Block until the Kalman filter's position estimate has converged."""
-    variables = ("kalman.varPX", "kalman.varPY", "kalman.varPZ")
     histories = [deque(maxlen=10) for _ in variables]
     threshold = 0.001
-    with position_samples(scf, variables, timeout) as samples:
+    deadline = time.monotonic() + timeout
+    with position_samples(scf, variables, timeout + 2.0) as samples:
         for data in samples:
+            if time.monotonic() > deadline:
+                latest = {v: round(h[-1], 5) for v, h in zip(variables, histories)}
+                raise TimeoutError(
+                    "Telemetry is arriving but the position estimate never "
+                    f"converged (latest variances: {latest}). With a Flow deck "
+                    "this usually means the floor is too featureless/dark for "
+                    "the optical flow sensor (check motion.squal)."
+                )
             for variable, history in zip(variables, histories):
                 value = data[variable]
                 if not math.isfinite(value) or value < 0:
@@ -99,13 +109,13 @@ def wait_for_position_estimate(scf, timeout=10.0):
                 return True
 
 
-def reset_estimator(scf):
+def reset_estimator(scf, **wait_kwargs):
     cf = scf.cf
     cf.param.set_value("stabilizer.estimator", "2")
     cf.param.set_value("kalman.resetEstimation", "1")
     time.sleep(0.1)
     cf.param.set_value("kalman.resetEstimation", "0")
-    wait_for_position_estimate(scf)
+    wait_for_position_estimate(scf, **wait_kwargs)
 
 
 def read_position(scf, timeout=5.0):
