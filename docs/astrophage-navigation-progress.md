@@ -477,6 +477,15 @@ hardware checks ran. Both the test file and this note remain uncommitted.
 points, and badly defined obstacles can pass through planning without a clear
 error. Tests now show both problems; neither has been fixed yet.
 
+**Planned-segment finding (documented for later review):** A planned segment
+is the straight line between consecutive route waypoints. The current planner
+checks the grid points but does not check every point along that line. Separate
+tests show that a line can cross a thin obstacle, or pass 0.15 m from one when
+the configured `CLEARANCE` is 0.20 m. These tests currently fail; the mission
+script is unchanged. This is a finding about the proposed route, not evidence
+of where a physical drone flew. The user chose to record it without fixing the
+planner in this chunk.
+
 Then make small reviewed changes for input/snapping validation, continuous
 segments and a measured clearance budget. Telemetry must establish coherent,
 fresh position/velocity/yaw/altitude before feedback movement is added.

@@ -328,6 +328,50 @@ class ContinuousSegmentTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "No path"):
                 mission.plan([(2.0, 0.0)], [barrier])
 
+    def assert_route_keeps_clearance(self, legs, home, obstacle, clearance):
+        x_min, y_min, x_max, y_max = obstacle
+        start = home
+        for _, waypoints in legs:
+            for end in waypoints:
+                if start[1] == end[1]:
+                    low, high = sorted((start[0], end[0]))
+                    gap_x = max(x_min - high, low - x_max, 0)
+                    gap_y = max(y_min - start[1], start[1] - y_max, 0)
+                elif start[0] == end[0]:
+                    low, high = sorted((start[1], end[1]))
+                    gap_x = max(x_min - start[0], start[0] - x_max, 0)
+                    gap_y = max(y_min - high, low - y_max, 0)
+                else:
+                    self.fail(f"diagonal shortcut from {start} to {end}")
+                distance_squared = gap_x * gap_x + gap_y * gap_y
+                # Allow floating-point rounding at an exactly clear segment.
+                self.assertGreaterEqual(
+                    distance_squared + 1e-12, clearance * clearance,
+                    f"segment {start} to {end} is too close to {obstacle}",
+                )
+                start = end
+
+    def test_plan_detours_when_segment_only_violates_clearance(self):
+        cases = [
+            ((0, 2, 0, 1), (2.0, 0.0), (0.45, 0.15, 0.55, 0.25)),
+            ((0, 1, 0, 2), (0.0, 2.0), (0.15, 0.45, 0.25, 0.55)),
+        ]
+        for area, target, obstacle in cases:
+            with self.subTest(target=target):
+                with patch.multiple(
+                    mission, AREA=area, CELL=1, CLEARANCE=0.2, HOME=(0.0, 0.0)
+                ):
+                    legs = mission.plan([target], [obstacle])
+                    self.assert_route_keeps_clearance(legs, (0.0, 0.0), obstacle, 0.2)
+
+    def test_plan_reports_no_path_when_only_clearance_closes_corridor(self):
+        barrier = (0.45, 0.25, 0.55, 0.75)
+        with patch.multiple(
+            mission, AREA=(0, 2, 0, 1), CELL=1, CLEARANCE=0.3, HOME=(0.0, 0.0)
+        ):
+            with self.assertRaisesRegex(SystemExit, "No path"):
+                mission.plan([(2.0, 0.0)], [barrier])
+
 
 class CornerReductionTests(unittest.TestCase):
     def setUp(self):
