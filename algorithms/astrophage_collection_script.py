@@ -26,6 +26,8 @@ HEIGHT = 0.3
 SPEED = 0.3
 HOVER_S = 3.0
 URI = "radio://0/80/2M/E7E7E7E7E7"
+POSITION_LOG_PERIOD_MS = 100  # Existing position-log request; actual timing is unverified.
+MAX_VELOCITY_GAP_MS = 5 * POSITION_LOG_PERIOD_MS  # Provisional gap limit.
 
 
 def _finite_number(value):
@@ -221,6 +223,54 @@ def velocity_error(measured_velocity, requested_velocity):
     return error_x, error_y
 
 
+def measured_velocity(previous_sample, current_sample, max_gap_ms):
+    """Calculate x/y/z m/s from two map-frame positions and device times.
+
+    Each sample is (24-bit timestamp in ms, (x, y, z) in meters).
+    None means the samples cannot establish a usable velocity.
+    """
+    # A device log timestamp wraps after 2**24 milliseconds. Keep the
+    # permitted gap short enough to distinguish forward time from old packets.
+    if (
+        isinstance(max_gap_ms, bool)
+        or not isinstance(max_gap_ms, int)
+        or not 0 < max_gap_ms < 1 << 23
+    ):
+        raise ValueError("max_gap_ms must be a positive integer below half the timestamp range")
+    try:
+        current_time, (x, y, z) = current_sample
+        if previous_sample is not None:
+            previous_time, (old_x, old_y, old_z) = previous_sample
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Samples must contain time and x/y/z position") from exc
+    samples = (current_sample,) if previous_sample is None else (previous_sample, current_sample)
+    for timestamp, position in samples:
+        if (
+            isinstance(timestamp, bool)
+            or not isinstance(timestamp, int)
+            or not 0 <= timestamp < 1 << 24
+        ):
+            raise ValueError("Device timestamp must be a 24-bit integer in milliseconds")
+        if not all(_finite_number(value) for value in position):
+            raise ValueError("Position must contain finite x/y/z coordinates")
+    if previous_sample is None:
+        return None  # One point cannot establish movement.
+
+    elapsed_ms = (current_time - previous_time) % (1 << 24)
+    if elapsed_ms == 0 or elapsed_ms > max_gap_ms:
+        return None  # Duplicate, old, or widely separated evidence.
+    elapsed_seconds = elapsed_ms / 1000
+    # Change in measured position divided by elapsed time is average velocity.
+    velocity = (
+        (x - old_x) / elapsed_seconds,
+        (y - old_y) / elapsed_seconds,
+        (z - old_z) / elapsed_seconds,
+    )
+    if not all(math.isfinite(value) for value in velocity):
+        raise ValueError("Calculated velocity must be finite")
+    return velocity
+
+
 def fly(legs, obstacles):
     import cflib.crtp
     from cflib.crazyflie import Crazyflie
@@ -240,13 +290,43 @@ def fly(legs, obstacles):
         print("Finding position: keep the drone still on the floor...")
         reset_estimator(scf)  # makes the current spot (0, 0); waits until it settles
 
+        last_position_sample = None
+
         """I will have no idea how this works tommorrow, only god can answer ur questions sorry"""
         def current_position_received(timestamp, data, log_config): # Library should automatically pass parameters...
+            nonlocal last_position_sample
             # Extracts x, y, and z from the passed packet
             # Prints the x, y, and z
             x = HOME[0] + data["stateEstimate.x"]
             y = HOME[1] - data["stateEstimate.y"]
             z = data["stateEstimate.z"]
+
+            # Each new position packet gets compared with the last usable one.
+            # The first packet, a repeat, or a large time gap has no velocity.
+            current_sample = (timestamp, (x, y, z))
+            try:
+                velocity = measured_velocity(
+                    last_position_sample, current_sample, MAX_VELOCITY_GAP_MS
+                )
+            except ValueError as exc:
+                print(f"Velocity unavailable: {exc}")
+            else:
+                # Advance the baseline for forward time and a genuine wrap.
+                # Do not base a later estimate on a repeated or old packet.
+                if (
+                    last_position_sample is None
+                    or timestamp > last_position_sample[0]
+                    or (
+                        last_position_sample[0] >= (1 << 24) - MAX_VELOCITY_GAP_MS
+                        and timestamp < MAX_VELOCITY_GAP_MS
+                    )
+                ):
+                    last_position_sample = current_sample
+                if velocity is None:
+                    print("Velocity unavailable: need two timely position samples")
+                else:
+                    vx, vy, vz = velocity
+                    print(f"velocity: x={vx:.3f}, y={vy:.3f}, z={vz:.3f} m/s")
         
             print (
                 f"position: x={x:.3f}m, "
@@ -261,7 +341,7 @@ def fly(legs, obstacles):
                 print("Too close to an obstacle")
         
         # Adds logging for telemetry data
-        position_log = LogConfig(name="Position", period_in_ms=100)
+        position_log = LogConfig(name="Position", period_in_ms=POSITION_LOG_PERIOD_MS)
         position_log.add_variable("stateEstimate.x", "float")
         position_log.add_variable("stateEstimate.y", "float")
         position_log.add_variable("stateEstimate.z", "float")

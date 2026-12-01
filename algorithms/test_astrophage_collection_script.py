@@ -3,10 +3,12 @@
 import builtins
 import importlib.util
 import io
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from algorithms import astrophage_collection_script as mission
 
@@ -530,6 +532,131 @@ class VelocityComparisonTests(unittest.TestCase):
             with self.subTest(measured=measured, requested=requested):
                 with self.assertRaises(ValueError):
                     mission.velocity_error(measured, requested)
+
+
+class MeasuredVelocityTests(unittest.TestCase):
+    def test_first_sample_has_no_velocity(self):
+        self.assertIsNone(mission.measured_velocity(None, (1000, (1.0, 1.0, 0.3)), 500))
+
+    def test_each_new_position_uses_elapsed_device_time(self):
+        samples = [
+            (1000, (1.0, 1.0, 0.3)),
+            (1100, (1.02, 0.99, 0.31)),
+            (1200, (1.05, 0.99, 0.31)),
+        ]
+        first = mission.measured_velocity(samples[0], samples[1], 500)
+        second = mission.measured_velocity(samples[1], samples[2], 500)
+        for actual, expected in zip(first, (0.2, -0.1, 0.1)):
+            self.assertAlmostEqual(actual, expected)
+        for actual, expected in zip(second, (0.3, 0.0, 0.0)):
+            self.assertAlmostEqual(actual, expected)
+
+    def test_repeated_out_of_order_and_widely_spaced_samples_have_no_velocity(self):
+        previous = (1000, (1.0, 1.0, 0.3))
+        for timestamp in (1000, 900, 1600):
+            with self.subTest(timestamp=timestamp):
+                self.assertIsNone(
+                    mission.measured_velocity(previous, (timestamp, (1.1, 1.0, 0.3)), 500)
+                )
+
+    def test_device_timestamp_wrap_uses_forward_elapsed_time(self):
+        previous = ((1 << 24) - 50, (1.0, 1.0, 0.3))
+        current = (50, (1.02, 1.0, 0.3))
+        velocity = mission.measured_velocity(previous, current, 500)
+        self.assertAlmostEqual(velocity[0], 0.2)
+        self.assertEqual(velocity[1:], (0.0, 0.0))
+
+    def test_invalid_coordinates_timestamps_and_gap_setting_are_rejected(self):
+        good = (1000, (1.0, 1.0, 0.3))
+        cases = [
+            (None, (1000, (float("nan"), 1.0, 0.3)), 500),
+            (good, (1100, (1.0, float("inf"), 0.3)), 500),
+            (good, (1100, (1.0, 1.0)), 500),
+            (good, (-1, (1.0, 1.0, 0.3)), 500),
+            (good, (1100.5, (1.0, 1.0, 0.3)), 500),
+            (good, (1100, (1.0, 1.0, 0.3)), 0),
+            ((1000, (-1e308, 1.0, 0.3)), (1100, (1e308, 1.0, 0.3)), 500),
+        ]
+        for previous, current, max_gap_ms in cases:
+            with self.subTest(previous=previous, current=current):
+                with self.assertRaises(ValueError):
+                    mission.measured_velocity(previous, current, max_gap_ms)
+
+    def test_position_callback_updates_velocity_without_hardware(self):
+        callbacks = []
+        position_log = MagicMock()
+        position_log.data_received_cb.add_callback.side_effect = callbacks.append
+        cf = SimpleNamespace(
+            param=SimpleNamespace(get_value=lambda name: "1"),
+            log=MagicMock(),
+            platform=MagicMock(),
+        )
+        connection = MagicMock()
+        connection.__enter__.return_value = SimpleNamespace(cf=cf)
+        commander = MagicMock()
+        commander.CONTROLLER_PID = "pid"
+
+        def fake_module(name, **members):
+            module = ModuleType(name)
+            module.__dict__.update(members)
+            return module
+
+        crtp = fake_module("cflib.crtp", init_drivers=MagicMock())
+        modules = {
+            "cflib": fake_module("cflib", crtp=crtp),
+            "cflib.crtp": crtp,
+            "cflib.crazyflie": fake_module(
+                "cflib.crazyflie", Crazyflie=MagicMock(return_value=cf)
+            ),
+            "cflib.crazyflie.syncCrazyflie": fake_module(
+                "cflib.crazyflie.syncCrazyflie", SyncCrazyflie=MagicMock(return_value=connection)
+            ),
+            "cflib.crazyflie.log": fake_module(
+                "cflib.crazyflie.log", LogConfig=MagicMock(return_value=position_log)
+            ),
+            "cflib.positioning": fake_module("cflib.positioning"),
+            "cflib.positioning.position_hl_commander": fake_module(
+                "cflib.positioning.position_hl_commander", PositionHlCommander=commander
+            ),
+            "cflib.utils": fake_module("cflib.utils"),
+            "cflib.utils.reset_estimator": fake_module(
+                "cflib.utils.reset_estimator", reset_estimator=MagicMock()
+            ),
+        }
+
+        def emit_fake_positions(prompt):
+            self.assertEqual(len(callbacks), 1)
+            for timestamp, x, y, z in [
+                (1000, 0.0, 0.0, 0.3),
+                (1100, 0.02, 0.01, 0.31),
+                (1100, 0.5, 0.01, 0.31),  # Duplicate time must not replace 1100 ms.
+                (900, 0.5, 0.01, 0.31),  # Older packet must not replace it either.
+                (1200, 0.04, 0.02, 0.32),
+                (2000, 0.5, 0.02, 0.32),  # Long gap starts a new baseline.
+                (2100, 0.52, 0.02, 0.32),
+            ]:
+                callbacks[0](timestamp, {
+                    "stateEstimate.x": x, "stateEstimate.y": y,
+                    "stateEstimate.z": z,
+                }, position_log)
+            return ""
+
+        output = io.StringIO()
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(mission.time, "sleep"),
+            patch("builtins.input", side_effect=emit_fake_positions),
+            redirect_stdout(output),
+        ):
+            mission.fly([], [])
+
+        self.assertEqual(output.getvalue().count("velocity: x=0.200, y=-0.100, z=0.100 m/s"), 2)
+        self.assertIn("velocity: x=0.200, y=0.000, z=0.000 m/s", output.getvalue())
+        self.assertEqual(output.getvalue().count("Velocity unavailable"), 4)
+        modules["cflib.crazyflie.log"].LogConfig.assert_called_once_with(
+            name="Position", period_in_ms=mission.POSITION_LOG_PERIOD_MS
+        )
+        position_log.stop.assert_called_once()
 
 
 class CommandLineSafetyTests(unittest.TestCase):

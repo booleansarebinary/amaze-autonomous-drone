@@ -660,3 +660,70 @@ unpublished; the approved commit and push are recorded in Git history.
 **Plain-language recap:** The script can now compare how fast we asked the
 drone to move with how fast a measurement says it moved. It does not yet use
 live drone velocity or steer the drone back toward its route.
+
+## Measured velocity from successive position updates
+
+**Purpose and acceptance:** Keep the team lead's script as the runnable file.
+Add `measured_velocity()` to estimate x/y/z velocity from two measured map-frame
+positions and their device timestamps, and call it from the existing position
+callback on every update. The first, repeated, out-of-order, or widely spaced
+sample must not be presented as a valid zero velocity. No new flight command.
+
+**Files and behavior:** `algorithms/astrophage_collection_script.py` now has
+`measured_velocity(previous_sample, current_sample, max_gap_ms)` and a small
+sample-history variable inside `fly()`'s existing `current_position_received()`
+callback. Each sample is `(device_timestamp_ms, (x_m, y_m, z_m))`. The callback
+uses the map coordinates it already calculates, asks the helper for velocity,
+and prints either the three velocity components in m/s or that velocity is
+unavailable. It does not call `velocity_error()` or send a new command.
+`POSITION_LOG_PERIOD_MS = 100` is the existing requested log interval;
+`MAX_VELOCITY_GAP_MS = 5 * POSITION_LOG_PERIOD_MS` is a provisional maximum
+gap. Edit these symbols in the mission script and restart the program to
+change them. Actual log timing and whether 500 ms is suitable are unverified.
+
+**How it works:** Divide each change in measured position by elapsed device
+time in seconds. Installed `cflib` unpacks a 24-bit log timestamp; the helper
+accounts for a forward counter wrap. It returns `None` when one sample is
+insufficient, time repeats, runs backward, or exceeds the gap limit. Invalid
+coordinates/timestamps and unrepresentably large results raise `ValueError`.
+The callback keeps forward samples as its baseline, but ignores repeats and
+older packets. A long forward gap starts a new baseline without producing
+velocity for that gap. A new connection starts with no baseline.
+
+**Executed fake example:** Sample `(1000, (1.00, 1.00, 0.30))` followed by
+`(1100, (1.02, 0.99, 0.31))` gives about `(0.20, -0.10, 0.10)` m/s. A repeated
+timestamp and an older packet then produce no velocity; the next valid sample
+at 1200 ms is compared with the 1100 ms sample. This is average velocity over
+the interval, not an instantaneous sensor reading.
+
+**Acceptance status and tests:** First sample unavailable: passed. Horizontal
+and vertical components with device elapsed time: passed. Repeat, reverse,
+large gap and timestamp wrap: passed. Invalid inputs: passed. Callback calls
+the helper on each fake update and prints only valid estimates: passed with
+all Crazyflie modules mocked. Before implementation,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.MeasuredVelocityTests -v`
+ran 5 methods and failed in 13 cases because `measured_velocity` did not
+exist. After implementation the class has 6 methods, including the callback
+test, and all passed, with zero failures/errors/skips. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 58 methods and retained the same 24 previously documented planning
+failures; no new velocity test failed. `git diff --check` passed. No mutation
+checkpoint was due or run.
+
+**Limits and next step:** A requested 100 ms log period is not measured timing.
+Finite position jumps can still yield implausible speeds; there is no host
+receipt-time or estimator-health check, JSON record, or usable-velocity gate
+for flight control. A timestamp reset during an open session needs explicit
+handling before velocity is trusted for control. Printing from the callback
+has not been timed on hardware. The mock test invokes `fly()` only with fake
+Crazyflie modules; no radio or physical drone was used. Do not run the normal
+`fly()` entry point as a telemetry-only test because it arms and takes off.
+The next proposed small chunk is sideways position-error calculation against
+the active segment, before any command-sending integration. At review time,
+the change was uncommitted and unpushed; the approved commit and push are
+recorded in Git history.
+
+**Plain-language recap:** Every position update now tries to estimate how fast
+the drone moved since the last usable update. If the time evidence is missing
+or unsuitable, it says velocity is unavailable. It does not adjust the route
+or fly differently yet.
