@@ -441,43 +441,71 @@ class CompletePlanTests(unittest.TestCase):
 
 
 class WaypointVelocityTests(unittest.TestCase):
-    def test_zero_position_error_requests_zero_velocity(self):
+    def setUp(self):
+        settings = patch.multiple(mission, AREA=(0, 2, 0, 2), CLEARANCE=0.1)
+        settings.start()
+        self.addCleanup(settings.stop)
+
+    def test_segment_end_requests_zero_velocity(self):
         self.assertEqual(
-            mission.waypoint_velocity((0.4, -0.2), (0.4, -0.2), 1.0, 0.3),
+            mission.waypoint_velocity((1.5, 1.0), ((0.5, 1.0), (1.5, 1.0)), [], 1.0, 0.3),
             (0.0, 0.0),
         )
 
-    def test_each_axis_moves_toward_the_target_in_map_coordinates(self):
+    def test_zero_length_segment_does_not_request_movement(self):
+        self.assertEqual(
+            mission.waypoint_velocity((0.7, 1.1), ((1.0, 1.0), (1.0, 1.0)), [], 1.0, 0.3),
+            (0.0, 0.0),
+        )
+
+    def test_request_uses_only_the_active_segment_axis(self):
         cases = [
-            ((0.0, 0.0), (0.2, 0.0), (0.1, 0.0)),
-            ((0.0, 0.0), (-0.2, 0.0), (-0.1, 0.0)),
-            ((0.0, 0.0), (0.0, 0.2), (0.0, 0.1)),
-            ((0.0, 0.0), (0.0, -0.2), (0.0, -0.1)),
+            ((0.7, 1.1), ((0.5, 1.0), (1.5, 1.0)), (0.3, 0.0)),
+            ((1.3, 0.9), ((1.5, 1.0), (0.5, 1.0)), (-0.3, 0.0)),
+            ((1.1, 0.7), ((1.0, 0.5), (1.0, 1.5)), (0.0, 0.3)),
+            ((0.9, 1.3), ((1.0, 1.5), (1.0, 0.5)), (0.0, -0.3)),
         ]
-        for position, target, expected in cases:
-            with self.subTest(target=target):
+        for position, segment, expected in cases:
+            with self.subTest(segment=segment):
                 self.assertEqual(
-                    mission.waypoint_velocity(position, target, 0.5, 0.3), expected
+                    mission.waypoint_velocity(position, segment, [], 1.0, 0.3), expected
                 )
 
-    def test_combined_request_is_capped_by_total_horizontal_speed(self):
-        vx, vy = mission.waypoint_velocity((0.0, 0.0), (1.0, 1.0), 1.0, 0.3)
-        self.assertAlmostEqual((vx * vx + vy * vy) ** 0.5, 0.3)
-        self.assertAlmostEqual(vx, vy)
-        self.assertGreater(vx, 0)
+    def test_unsafe_position_or_segment_endpoint_rejects_travel(self):
+        segment = ((0.5, 1.0), (1.5, 1.0))
+        with self.assertRaisesRegex(ValueError, "boundary"):
+            mission.waypoint_velocity((0.05, 1.0), segment, [], 1.0, 0.3)
+        with self.assertRaisesRegex(ValueError, "obstacle"):
+            mission.waypoint_velocity(
+                (0.7, 1.0), segment, [(0.65, 0.95, 0.75, 1.05)], 1.0, 0.3
+            )
+        with self.assertRaisesRegex(ValueError, "boundary"):
+            mission.waypoint_velocity(
+                (0.7, 1.0), ((0.5, 1.0), (1.95, 1.0)), [], 1.0, 0.3
+            )
+        with self.assertRaisesRegex(ValueError, "obstacle"):
+            mission.waypoint_velocity(
+                (0.7, 1.0), segment, [(1.45, 0.95, 1.55, 1.05)], 1.0, 0.3
+            )
+
+    def test_diagonal_segment_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "horizontal or vertical"):
+            mission.waypoint_velocity(
+                (0.7, 0.7), ((0.5, 0.5), (1.5, 1.5)), [], 1.0, 0.3
+            )
 
     def test_invalid_measurements_or_settings_do_not_produce_a_request(self):
+        segment = ((0.5, 1.0), (1.5, 1.0))
         cases = [
-            ((float("nan"), 0.0), (1.0, 0.0), 1.0, 0.3),
-            ((0.0, 0.0), (float("inf"), 0.0), 1.0, 0.3),
-            ((-1e308, 0.0), (1e308, 0.0), 1.0, 0.3),
-            ((0.0, 0.0), (1.0, 0.0), 0.0, 0.3),
-            ((0.0, 0.0), (1.0, 0.0), 1.0, -0.3),
+            ((float("nan"), 1.0), segment, 1.0, 0.3),
+            ((0.7, 1.0), ((0.5, 1.0), (float("inf"), 1.0)), 1.0, 0.3),
+            ((0.7, 1.0), segment, 0.0, 0.3),
+            ((0.7, 1.0), segment, 1.0, -0.3),
         ]
-        for position, target, gain, max_speed in cases:
-            with self.subTest(position=position, target=target, gain=gain, max_speed=max_speed):
+        for position, active_segment, gain, max_speed in cases:
+            with self.subTest(position=position, segment=active_segment):
                 with self.assertRaises(ValueError):
-                    mission.waypoint_velocity(position, target, gain, max_speed)
+                    mission.waypoint_velocity(position, active_segment, [], gain, max_speed)
 
 
 class CommandLineSafetyTests(unittest.TestCase):

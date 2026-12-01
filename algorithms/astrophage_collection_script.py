@@ -136,38 +136,57 @@ def plan(targets, obstacles):
     return legs
 
 
-def waypoint_velocity(position, target, gain, max_speed):
-    """Request map-frame (x, y) velocity in m/s toward a target in meters.
+def waypoint_velocity(position, active_segment, obstacles, gain, max_speed):
+    """Request map-frame velocity along a horizontal or vertical segment.
 
-    gain is in 1/s; max_speed limits the total horizontal speed in m/s.
-    This calculation does not send a command or confirm arrival.
+    All coordinates are meters. gain is in 1/s and max_speed is in m/s.
+    A failed safety check rejects travel; it cannot choose a safe detour.
+    This does not send a command or confirm arrival.
     """
-    # Require two coordinates for each point before doing any arithmetic.
+    # Read the drone's measured x/y position and the current route leg's ends.
+    # Only the leg's end is the point we are trying to reach right now.
     try:
         x, y = position
-        target_x, target_y = target
+        (start_x, start_y), (end_x, end_y) = active_segment
     except (TypeError, ValueError) as exc:
-        raise ValueError("Position and target must be x/y pairs") from exc
-    # Missing, infinite or non-numeric values must never become a velocity request.
-    for value in (x, y, target_x, target_y):
+        raise ValueError("Position and segment points must be x/y pairs") from exc
+    # Missing, infinite or non-numeric coordinates must not produce movement.
+    for value in (x, y, start_x, start_y, end_x, end_y):
         if not _finite_number(value):
-            raise ValueError("Position and target must contain finite numbers")
-    # Gain sets how strongly to correct position error; the speed cap is m/s.
+            raise ValueError("Position and segment must contain finite numbers")
+    # Gain turns remaining distance in meters into requested speed in m/s.
+    # Reject unusable settings before asking for any movement.
     if not _finite_number(gain) or gain <= 0:
         raise ValueError("gain must be a positive finite number")
     if not _finite_number(max_speed) or max_speed <= 0:
         raise ValueError("max_speed must be a positive finite number")
 
-    # Target minus measured position gives the remaining error in each axis.
-    # Multiplying meters by gain (1/s) makes each requested speed in m/s.
-    vx = (target_x - x) * gain
-    vy = (target_y - y) * gain
-    # hypot combines both axes: diagonal travel is faster than either axis alone.
-    speed = math.hypot(vx, vy)
+    # Check the drone's current spot and both ends against the existing map
+    # margins. These checks cover points, not the whole line between them.
+    # A failed check says "unsafe" but does not identify a safe way around it.
+    for point_x, point_y in ((x, y), (start_x, start_y), (end_x, end_y)):
+        if not boundary_checker(point_x, point_y):
+            raise ValueError("Position or segment endpoint violates boundary clearance")
+        if not obstacle_checker(point_x, point_y, obstacles):
+            raise ValueError("Position or segment endpoint violates obstacle clearance")
+
+    # A* moves horizontally or vertically, so ask for speed on just that axis.
+    # A zero-length leg needs no travel; a diagonal leg is not a valid A* leg.
+    if start_x == end_x and start_y == end_y:
+        vx, vy = 0.0, 0.0
+    elif start_y == end_y:
+        vx, vy = (end_x - x) * gain, 0.0
+    elif start_x == end_x:
+        vx, vy = 0.0, (end_y - y) * gain
+    else:
+        raise ValueError("Active segment must be horizontal or vertical")
+    # Since only one axis can move, adding their absolute speeds gives the
+    # whole horizontal speed without turning the request into a diagonal move.
+    speed = abs(vx) + abs(vy)
     if not math.isfinite(speed):
         raise ValueError("Velocity request must be finite")
     if speed > max_speed:
-        # Shrink x and y equally, preserving direction while capping total speed.
+        # Reduce the active axis to max_speed while keeping its direction.
         scale = max_speed / speed
         vx *= scale
         vy *= scale

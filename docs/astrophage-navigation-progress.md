@@ -558,3 +558,58 @@ elapsed time and focused fake-measurement tests.
 **Plain-language recap:** The script can now calculate which way to move toward
 one point and keep that request under a chosen speed. It does not fly the drone
 or decide that the drone has arrived.
+
+## Offline flight-control calculation - follow the active cardinal segment
+
+**Purpose and acceptance:** Update the team lead's `waypoint_velocity()` to take
+`(position, active_segment, obstacles, gain, max_speed)`. Its request must use
+only the segment's x or y axis, stay under the speed cap, and reject invalid or
+unsafe positions and endpoints. Tests remain in the separate test file; `fly()`
+and radio access remain unchanged. The prior point-aiming example above is the
+historical behavior, now replaced by this segment-aware calculation.
+
+**How it works:** The segment is a pair of map-frame meter coordinates: its
+start and end. The helper checks the measured position and both endpoints with
+the script's existing `boundary_checker()` and `obstacle_checker()`. If any
+check fails, it raises `ValueError` instead of guessing an escape direction.
+For a horizontal segment, only x speed is requested toward its end; for a
+vertical segment, only y speed is requested. Diagonal segments are rejected;
+a zero-length segment requests zero speed. No new off-course threshold was
+added. The helper returns a calculation only; it does not move the drone.
+Short comments in the script now explain the measured inputs, the point-only
+safety checks, the single-axis choice, and the speed cap beside those steps.
+
+**Executed example:** With segment `((0.5, 1.0), (1.5, 1.0))` meters, measured
+position `(0.7, 1.1)` meters, gain `1`/s, and cap `0.3` m/s, the output is
+`(0.3, 0.0)` m/s. The 0.1 m y error does not create a diagonal shortcut. If
+the measured position is too near an edge or mapped obstacle under existing
+`CLEARANCE`, the helper raises `ValueError` and produces no travel request.
+
+**TDD and results:** The six focused methods cover both directions on each
+axis, end/zero-length behavior, speed capping, invalid inputs, diagonal
+segments, and edge/obstacle rejection. Before implementation, the new tests
+failed with 11 `TypeError` cases because the old four-argument function could
+not accept a segment and obstacles. After implementation,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.WaypointVelocityTests -v`
+ran 6 methods: all passed, zero failures/errors/skips. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 49 methods and still failed in the previously recorded 24 planning cases;
+no new follower tests failed. No mutation checkpoint was due or run. No
+hardware or radio check was run.
+
+**Limits and next step:** The existing checkers inspect individual points,
+not every point along the connecting segment. The separate known-red planning
+tests still show that a segment can cross an obstacle or miss clearance between
+its endpoints. This helper also does not measure sideways route deviation or
+pull an off-axis pose back onto the segment; travel must be suspended or a
+separately reviewed response chosen when safety checks fail. `fly()` still
+uses its existing movement method and does not call this helper. Next proposed
+small chunk: limit changes in requested speed using elapsed time, in pure tests
+with no radio. The script, separate tests, and this progress note remain
+uncommitted at review time; no push had occurred before approval. The approved
+commit and push are recorded in Git history.
+
+**Plain-language recap:** The speed suggestion now follows the current
+horizontal or vertical route leg. If a checked point is too close to an edge
+or known obstacle, it refuses to suggest travel. This does not yet keep a
+real drone centered on the route or prove that the whole leg is clear.
