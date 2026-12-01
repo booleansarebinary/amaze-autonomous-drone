@@ -76,6 +76,8 @@ svg { overflow: visible; }
 .cols { position: absolute; left: 24px; top: 28px; width: 736px; height: 40px; display: flex; align-items: center; gap: 16px; padding: 0 28px 0 20px; font: 700 28px/32px var(--grotesk); letter-spacing: 0.04em; color: var(--primary-soft); }
 .cols .c-rank { width: 72px; } .cols .c-name { flex: 1; } .cols .c-time { width: 100px; text-align: right; } .cols .c-err { width: 140px; text-align: right; }
 .viewport { position: absolute; left: 24px; top: 80px; width: 736px; height: 776px; overflow: hidden; }
+.viewport { touch-action: none; cursor: grab; }
+.viewport.dragging { cursor: grabbing; user-select: none; }
 .strip { position: absolute; left: 0; top: 32px; width: 736px; will-change: transform; }
 .row { position: absolute; left: 0; width: 736px; height: 96px; border-radius: 24px; background: var(--primary-row); display: flex; align-items: center; gap: 16px; padding: 0 28px 0 20px; color: var(--bg); will-change: transform; }
 .row .r-rank { width: 72px; font: 700 44px/48px var(--mono); display: flex; align-items: center; gap: 2px; }
@@ -93,7 +95,7 @@ svg { overflow: visible; }
 .fade-bottom { top: 706px; height: 150px; background: linear-gradient(rgba(93, 59, 195, 0), var(--primary)); }
 
 /* Dev overlay */
-.hud { position: fixed; left: 16px; bottom: 16px; z-index: 100; font: 500 14px/1.4 var(--grotesk); color: var(--ink); background: rgba(255, 255, 255, 0.92); border-radius: 12px; padding: 10px 14px; max-width: 520px; display: none; }
+.hud { position: fixed; left: 16px; bottom: 64px; /* clear of .mission-nav */ z-index: 100; font: 500 14px/1.4 var(--grotesk); color: var(--ink); background: rgba(255, 255, 255, 0.92); border-radius: 12px; padding: 10px 14px; max-width: 520px; display: none; }
 .hud.on { display: block; }
 .hud b { font-weight: 700; }
 
@@ -110,6 +112,9 @@ svg { overflow: visible; }
 .cols .c-time { width: 156px; font-size: 24px; line-height: 25px; }
 .row .r-time { width: 156px; flex: none; font-size: 26px; white-space: nowrap; }
 .row .r-name { font-size: 34px; }
+/* Error column: sized so values like "800.0%" fit without spilling into the row padding or the time. */
+.row .r-err { width: 150px; flex: none; font-size: 36px; line-height: 40px; white-space: nowrap; }
+.cols .c-err { width: 150px; }
 .mission-nav { position: fixed; left: 20px; bottom: 14px; z-index: 50; display: flex; align-items: center; gap: 16px; font: 500 14px/1.4 var(--grotesk); flex-wrap: wrap; }
 .mission-nav a, .back-link { color: var(--primary); font-weight: 700; }
 .mission-nav a { background: var(--white); border-radius: 12px; padding: 8px 14px; }
@@ -122,6 +127,8 @@ svg { overflow: visible; }
 .mission-card { background: white; padding: 28px; border-radius: 28px; box-shadow: 0 12px 40px #1e14420a; }
 .mission-card h2 { margin-top: 0; }
 .mission-card label { display: block; font-weight: 500; margin: 14px 0; }
+.mission-card label em { font-style: normal; font-weight: 400; color: #6b5f8f; }
+.mission-card .privacy-note { margin: -6px 0 14px; font-size: 13px; line-height: 1.5; color: #6b5f8f; }
 .mission-card input, .mission-card select { display: block; width: 100%; margin-top: 8px; padding: 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid #cec4e3; border-radius: 10px; min-width: 0; }
 .mission-card button { border: 0; border-radius: 12px; padding: 14px 22px; background: var(--primary); color: white; font: 700 16px var(--grotesk); cursor: pointer; }
 .mission-card button:disabled { opacity: .45; cursor: default; }

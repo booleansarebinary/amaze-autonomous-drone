@@ -16,11 +16,18 @@ export function renderParticipant(host: HTMLElement, api: LeaderboardApi, setup:
       <label>Target distance<input id="target" type="number" min="0.000001" step="any" required></label>
       <label>Distance unit<input id="unit" maxlength="12" value="cm" required></label>
       <button>Save mission settings</button><p id="config-status"></p>
-      <a href="?view=input">Go to participant entry →</a></form>` : `
+      <a href="?view=input">Go to participant entry →</a></form>
+    <section class="mission-card"><h2>Reset data</h2>
+      <p>Clear this browser's saved copy only. The page reloads from the disk backup if one exists.</p>
+      <button id="reset-local" type="button">Clear browser storage only</button>
+      <p>Wipe everything: browser storage and the disk backup. The old backup is archived in <code>data/history</code>.</p>
+      <button id="reset-all" type="button">Clear ALL data (browser + backup file)</button></section>` : `
     <div class="mission-grid"><section class="mission-card"><h2>Your player</h2>
       <label>Returning player<select id="player"><option value="">Create a new player</option></select></label>
       <button id="new-player" type="button">New player</button>
       <form id="player-form"><label>Display name<input id="name" maxlength="40" autocomplete="off" required></label>
+        <label>Phone number <em>(optional)</em><input id="phone" type="tel" inputmode="tel" maxlength="24" autocomplete="off" placeholder="Leave blank to skip"></label>
+        <p class="privacy-note" id="phone-note">Completely optional. We only use it to reach you about your prize if you win. It is never shown on the leaderboard, and it will be deleted after demo day.</p>
         <div class="avatar-editor"><div class="avatar-preview" aria-label="Avatar preview"><div class="fig"></div></div><div>
         <label>Body color<select id="color">${options(Object.keys(BODY_COLORS))}</select></label>
         <label>Outfit<select id="outfit">${options(Object.keys(OUTFITS))}</select></label>
@@ -53,6 +60,14 @@ export function renderParticipant(host: HTMLElement, api: LeaderboardApi, setup:
       event.preventDefault();
       action(() => { api.configure(q<HTMLInputElement>("target").valueAsNumber, q<HTMLInputElement>("unit").value); feedback("Mission settings saved."); });
     });
+    q("reset-local").addEventListener("click", () => {
+      if (confirm("Clear this browser's saved data? It will reload from the disk backup if one exists.")) api.resetLocal();
+    });
+    q("reset-all").addEventListener("click", () => {
+      if (!confirm("Clear ALL data, including the disk backup? The board will be empty.")) return;
+      if (!confirm("Really clear everything? This cannot be undone from the page.")) return;
+      api.resetAll().catch(error => feedback(error instanceof Error ? error.message : String(error)));
+    });
     api.onChange(update); update();
     return;
   }
@@ -67,6 +82,9 @@ export function renderParticipant(host: HTMLElement, api: LeaderboardApi, setup:
     q<HTMLFormElement>("guess-form").reset();
     const player = api.state().players.find(p => p.id === playerId);
     q<HTMLInputElement>("name").value = player?.name ?? "";
+    // Never echo a stored number back into the form: this screen is shared, and the number must not be displayed.
+    q<HTMLInputElement>("phone").value = "";
+    q<HTMLInputElement>("phone").placeholder = player?.phone ? "On file. Leave blank to keep it" : "Leave blank to skip";
     for (const key of ["color", "outfit", "hat"] as const) q<HTMLSelectElement>(key).value = player?.look[key] ?? (key === "color" ? "Pink" : "None");
     q("save-player").textContent = player ? "Save player & avatar" : "Create player";
     preview(); update();
@@ -109,7 +127,7 @@ export function renderParticipant(host: HTMLElement, api: LeaderboardApi, setup:
   q("player-form").addEventListener("submit", event => {
     event.preventDefault();
     action(() => {
-      const player = api.registerPlayer(q<HTMLInputElement>("name").value, look(), playerId || undefined);
+      const player = api.registerPlayer(q<HTMLInputElement>("name").value, look(), playerId || undefined, q<HTMLInputElement>("phone").value.trim() || undefined);
       playerId = player.id; selector.value = playerId; selectPlayer(); feedback(`Ready, ${player.name}. Your player has been saved.`);
     });
   });

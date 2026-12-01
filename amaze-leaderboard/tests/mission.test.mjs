@@ -135,3 +135,25 @@ test("top-20 display does not discard other players or attempts", () => {
   mission.submit({ id: "p24", name: "Player 24", error: 0 });
   assert.equal(mission.standings().find(p => p.id === "p24").rank, 1);
 });
+
+test("optional phone number is stored privately and never reaches the leaderboard", () => {
+  const mission = makeMission();
+  const ada = mission.register("Ada", {}, undefined, " (512) 555-0123 ");
+  mission.submitGuess(ada.id, 190);
+  assert.equal(mission.snapshot().players[0].phone, "(512) 555-0123");
+  for (const entry of mission.standings()) assert.equal("phone" in entry, false);
+  assert.equal(JSON.stringify(mission.standings()).includes("555"), false);
+  // Re-saving without a phone keeps it; "" removes it.
+  mission.register("Ada Lovelace", { hat: "Cap" }, ada.id);
+  assert.equal(mission.snapshot().players[0].phone, "(512) 555-0123");
+  mission.register("Ada Lovelace", {}, ada.id, "");
+  assert.equal("phone" in mission.snapshot().players[0], false);
+  // Optional: players without one are fine; junk is rejected.
+  assert.equal("phone" in mission.register("Bea"), false);
+  for (const bad of ["abc", "123", "1".repeat(16), "555-0123; DROP"]) assert.throws(() => mission.register("Cy", {}, undefined, bad));
+  // Survives a snapshot/restore round trip.
+  const copy = makeMission();
+  mission.register("Dee", {}, undefined, "+1 512 555 0199");
+  copy.restore(mission.snapshot());
+  assert.equal(copy.snapshot().players.find(p => p.name === "Dee").phone, "+1 512 555 0199");
+});

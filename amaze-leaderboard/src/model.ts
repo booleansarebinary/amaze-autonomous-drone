@@ -1,6 +1,7 @@
 import type { Look } from "./art/characters";
 
-export interface Player { id: string; name: string; look: Look; }
+/** `phone` is optional, collected only to contact prize winners. It is never part of a leaderboard Entry. */
+export interface Player { id: string; name: string; look: Look; phone?: string; }
 export interface Attempt {
   id: string;
   playerId: string;
@@ -9,7 +10,7 @@ export interface Attempt {
   /** ISO instant, displayed in fixed Central Standard Time (UTC−6). */
   submittedAt: string;
 }
-export interface Entry extends Player {
+export interface Entry extends Omit<Player, "phone"> {
   error: number;
   submittedAt: string;
   guess?: number;

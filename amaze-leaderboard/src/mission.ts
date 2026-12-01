@@ -16,6 +16,18 @@ export interface MissionState {
   attempts: Attempt[];
 }
 
+/** Optional phone number: "" → "" (none); otherwise digits with + ( ) - . and spaces, 7–15 digits. */
+export function normalizePhone(value: string): string {
+  if (typeof value !== "string") throw new Error("Invalid phone number.");
+  const phone = value.trim();
+  if (!phone) return "";
+  const digits = phone.replace(/\D/g, "").length;
+  if (!/^[0-9+()\-.\s]+$/.test(phone) || digits < 7 || digits > 15 || phone.length > 24) {
+    throw new Error("Enter a valid phone number (7–15 digits), or leave it blank.");
+  }
+  return phone;
+}
+
 /** Domain logic independent of the DOM, animation, and persistence. */
 export class Mission {
   private state: MissionState = { version: 1, targetDistance: null, unit: "cm", players: [], attempts: [] };
@@ -31,6 +43,7 @@ export class Mission {
     for (const player of state.players) {
       this.validatePlayer(player.id, player.name);
       if (ids.has(player.id) || !player.look || [player.look.color, player.look.hat, player.look.outfit].some(v => typeof v !== "string")) throw new Error("Invalid player data.");
+      if (player.phone !== undefined && (typeof player.phone !== "string" || normalizePhone(player.phone) !== player.phone)) throw new Error("Invalid phone number.");
       ids.add(player.id);
     }
     for (const attempt of state.attempts) {
@@ -53,11 +66,13 @@ export class Mission {
     this.state.unit = unit.trim();
   }
 
-  register(name: string, look: Partial<Look> = {}, id: string = crypto.randomUUID()): Player {
+  /** `phone`: undefined keeps any number already on file, "" removes it, otherwise it is validated and stored. */
+  register(name: string, look: Partial<Look> = {}, id: string = crypto.randomUUID(), phone?: string): Player {
     this.validatePlayer(id, name);
     if (Object.values(look).some(value => typeof value !== "string")) throw new Error("Invalid avatar selection.");
     const previous = this.state.players.find(p => p.id === id);
-    const player = { id, name: name.trim(), look: { ...(previous?.look ?? this.makeLook()), ...look } };
+    const nextPhone = phone === undefined ? previous?.phone : normalizePhone(phone);
+    const player: Player = { id, name: name.trim(), look: { ...(previous?.look ?? this.makeLook()), ...look }, ...(nextPhone ? { phone: nextPhone } : {}) };
     this.state.players = previous ? this.state.players.map(p => p.id === id ? player : p) : [...this.state.players, player];
     return structuredClone(player);
   }
@@ -89,7 +104,9 @@ export class Mission {
     }
     return rank(this.state.players.flatMap(player => {
       const attempt = best.get(player.id);
-      return attempt ? [{ ...player, error: attempt.error, submittedAt: attempt.submittedAt, guess: attempt.guess }] : [];
+      // Strip the private phone number so it can never reach the display.
+      const { phone: _private, ...publicPlayer } = player;
+      return attempt ? [{ ...publicPlayer, error: attempt.error, submittedAt: attempt.submittedAt, guess: attempt.guess }] : [];
     }), limit);
   }
 

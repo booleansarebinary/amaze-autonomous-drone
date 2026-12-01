@@ -6,6 +6,7 @@ import { SEQS } from "./director";
 import { calm } from "./ease";
 
 const STORAGE_KEY = "amaze-distance-mission-v1";
+const BACKUP_URL = "/__mission-backup";
 
 const pickOne = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
 export const randomLook = (): Look => ({
@@ -20,16 +21,23 @@ export class LeaderboardApi {
   private listeners = new Set<() => void>();
   private pollTimer = 0;
   private loadVersion = 0;
+  private backupReady = false;
+  private backupTimer = 0;
   storageError = "";
 
   constructor(private director: Director | null, private persistent = true) {
     if (persistent) {
+      let hadLocal = false;
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) this.mission.restore(JSON.parse(saved));
+        if (saved) { this.mission.restore(JSON.parse(saved)); hadLocal = true; }
       } catch (error) { this.storageError = `Could not restore mission: ${String(error)}`; }
+      if (hadLocal) this.backupReady = true;
+      else void this.restoreFromFile();
       window.addEventListener("storage", event => {
-        if (event.key !== STORAGE_KEY || !event.newValue) return;
+        if (event.key !== STORAGE_KEY) return;
+        // Another tab reset storage: reload so this tab can't write stale data back over the reset.
+        if (!event.newValue) { location.reload(); return; }
         try { this.mission.restore(JSON.parse(event.newValue)); this.render(false); }
         catch (error) { console.error("Invalid mission update", error); }
       });
@@ -39,8 +47,9 @@ export class LeaderboardApi {
 
   state() { return this.mission.snapshot(); }
   configure(targetDistance: number, unit = "cm") { this.mission.configure(targetDistance, unit); this.render(); }
-  registerPlayer(name: string, look: Partial<Look> = {}, id?: string) {
-    const player = this.mission.register(name, look, id);
+  /** `phone` is optional and private (prize contact only): omit to keep what's on file, "" to remove. */
+  registerPlayer(name: string, look: Partial<Look> = {}, id?: string, phone?: string) {
+    const player = this.mission.register(name, look, id, phone);
     this.render();
     return player;
   }
@@ -99,10 +108,65 @@ export class LeaderboardApi {
     return () => window.removeEventListener("leaderboard:sound", h);
   }
 
+  /**
+   * Clear ONLY this browser's localStorage, then reload. The disk backup is kept,
+   * so the page reloads with whatever the backup file holds (or empty if there is none).
+   */
+  resetLocal() {
+    this.stopBackups();
+    localStorage.removeItem(STORAGE_KEY);
+    location.reload();
+  }
+
+  /**
+   * Clear the disk backup AND localStorage, then reload with an empty mission.
+   * The old backup file is archived to data/history/cleared-*.json, not deleted.
+   */
+  async resetAll() {
+    this.stopBackups();
+    const res = await fetch(BACKUP_URL, { method: "DELETE" });
+    if (!res.ok) throw new Error(`Could not clear the backup file (${res.status}); nothing was cleared.`);
+    localStorage.removeItem(STORAGE_KEY);
+    location.reload();
+  }
+
+  /** Cancel any queued backup write and block new ones (the page reloads right after). */
+  private stopBackups() {
+    clearTimeout(this.backupTimer);
+    this.backupReady = false;
+  }
+
+  /** Browser storage is empty (new browser, cleared data): fall back to the disk backup served by Vite. */
+  private async restoreFromFile() {
+    try {
+      const res = await fetch(BACKUP_URL, { cache: "no-store" });
+      if (res.ok) {
+        this.mission.restore(await res.json());
+        this.backupReady = true;
+        this.render();
+        return;
+      }
+    } catch { /* no backup server (e.g. static hosting) or no file yet */ }
+    this.backupReady = true;
+  }
+
+  /** Mirror the mission to disk, coalescing bursts of changes into one write. */
+  private backupToFile(json: string) {
+    if (!this.backupReady) return; // don't overwrite the file before we've checked it
+    clearTimeout(this.backupTimer);
+    this.backupTimer = window.setTimeout(() => {
+      fetch(BACKUP_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: json, keepalive: true })
+        .then(r => { if (!r.ok) console.warn(`Mission backup failed (${r.status}).`); })
+        .catch(() => { /* no backup server: localStorage still has the data */ });
+    }, 300);
+  }
+
   private render(save = true) {
     if (save && this.persistent) {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.mission.snapshot())); this.storageError = ""; }
+      const json = JSON.stringify(this.mission.snapshot());
+      try { localStorage.setItem(STORAGE_KEY, json); this.storageError = ""; }
       catch { this.storageError = "Browser storage is unavailable or full. Changes will not survive a reload."; }
+      this.backupToFile(json);
     }
     this.director?.show(this.mission.standings());
     this.listeners.forEach(listener => listener());

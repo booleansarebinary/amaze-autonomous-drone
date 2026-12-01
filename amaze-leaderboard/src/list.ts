@@ -4,7 +4,7 @@ import { fmtError, fmtTimestamp, type Entry } from "./model";
 import { layersHtml } from "./actor";
 import { G, L } from "./art/svg";
 
-const STEP = 108, PAGE = 6, VISIBLE = 7, HOLD = 5;
+const STEP = 108, PAGE = 6, VISIBLE = 7, HOLD = 5, IDLE = 10; // IDLE: seconds auto-scroll waits after manual scrolling
 const planet = `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="34" rx="29" ry="8" stroke="${G}" stroke-width="5" fill="none"/><circle cx="32" cy="32" r="17" fill="${L}"/><circle cx="26" cy="25" r="5" fill="#F1F0F5" fill-opacity="0.7"/><path d="M3 34A29 8 0 0 0 61 34" stroke="${G}" stroke-width="5" stroke-linecap="round" fill="none"/></svg>`;
 const chevron = (up: boolean) => `<svg viewBox="0 0 24 24"><path d="${up ? "M5 15L12 8L19 15" : "M5 9L12 16L19 9"}" stroke="${up ? "#9BD6C0" : "#E96A5B"}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
 
@@ -28,6 +28,34 @@ export class RankList {
     this.marker = document.createElement("div");
     this.marker.className = "marker";
     this.marker.innerHTML = `${planet}<span>Back to the list</span>`;
+    this.enableManualScroll(panel.querySelector(".viewport")!, panel);
+  }
+
+  /** Mouse wheel, trackpad and touch/pointer drag. Auto-scroll pauses while the user is scrolling, then resumes. */
+  private enableManualScroll(viewport: HTMLElement, panel: HTMLElement) {
+    // The stage is scaled to fit the window, so convert screen pixels to stage pixels.
+    const scale = () => panel.getBoundingClientRect().height / panel.offsetHeight || 1;
+    const scrollBy = (screenDy: number) => {
+      if (this.order.length <= VISIBLE) return;
+      this.scrollTween?.kill();
+      const current = -(gsap.getProperty(this.strip, "y") as number);
+      // Wrap inside [0, loopLen): the copies after the marker make the seam invisible.
+      this.offset = (((current + screenDy / scale()) % this.loopLen) + this.loopLen) % this.loopLen;
+      gsap.set(this.strip, { y: -this.offset, opacity: 1 });
+      this.schedule(IDLE);
+    };
+    viewport.addEventListener("wheel", e => {
+      if (this.order.length <= VISIBLE) return;
+      e.preventDefault();
+      const px = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * viewport.clientHeight : e.deltaY;
+      scrollBy(px);
+    }, { passive: false });
+    let lastY: number | null = null;
+    viewport.addEventListener("pointerdown", e => { lastY = e.clientY; viewport.setPointerCapture(e.pointerId); viewport.classList.add("dragging"); });
+    viewport.addEventListener("pointermove", e => { if (lastY === null) return; scrollBy(lastY - e.clientY); lastY = e.clientY; });
+    const end = () => { lastY = null; viewport.classList.remove("dragging"); };
+    viewport.addEventListener("pointerup", end);
+    viewport.addEventListener("pointercancel", end);
   }
 
   private rowHtml(e: Entry) {

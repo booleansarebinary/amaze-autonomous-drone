@@ -6,9 +6,9 @@ import type { Actor } from "./actor";
 
 // Podium/Rocket geometry from the Figma component (body bottoms share y 920).
 export const SPECS = [
-  { x: 384, y: 436, w: 280, h: 470, color: G, d: 132, rank: 84, name: 52, err: 52, time: 36, band: 80, bandY: 308, dataY: 402, fh: 120, bean: 260, amp: 8, phase: 0 },
-  { x: 88, y: 516, w: 248, h: 390, color: PERI, d: 112, rank: 68, name: 44, err: 44, time: 32, band: 68, bandY: 234, dataY: 316, fh: 96, bean: 230, amp: -6, phase: 0.8 },
-  { x: 712, y: 576, w: 248, h: 330, color: C, d: 104, rank: 68, name: 44, err: 44, time: 32, band: 68, bandY: 174, dataY: 256, fh: 88, bean: 230, amp: 6, phase: 1.6 },
+  { x: 384, y: 436, w: 280, h: 470, color: G, d: 132, rank: 84, name: 52, err: 52, time: 36, band: 80, bandY: 284, dataY: 378, fh: 120, bean: 260, amp: 8, phase: 0 },
+  { x: 88, y: 516, w: 248, h: 390, color: PERI, d: 112, rank: 68, name: 44, err: 44, time: 32, band: 68, bandY: 224, dataY: 306, fh: 96, bean: 230, amp: -6, phase: 0.8 },
+  { x: 712, y: 576, w: 248, h: 330, color: C, d: 104, rank: 68, name: 44, err: 44, time: 32, band: 68, bandY: 164, dataY: 246, fh: 88, bean: 230, amp: 6, phase: 1.6 },
 ];
 
 const flameSvg = (h: number) => `<svg width="100" height="${h}" viewBox="0 0 100 ${h}"><path d="M50 ${h}C22 ${h * 0.62} 2 ${h * 0.34} 6 0H94C98 ${h * 0.34} 78 ${h * 0.62} 50 ${h}Z" fill="${C}"/><path d="M50 ${h * 0.78}C32 ${h * 0.5} 18 ${h * 0.28} 22 0H78C82 ${h * 0.28} 68 ${h * 0.5} 50 ${h * 0.78}Z" fill="${G}"/><path d="M50 ${h * 0.48}C42 ${h * 0.32} 36 ${h * 0.16} 38 0H62C64 ${h * 0.16} 58 ${h * 0.32} 50 ${h * 0.48}Z" fill="${WH}"/></svg>`;
