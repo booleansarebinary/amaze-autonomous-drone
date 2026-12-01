@@ -136,6 +136,44 @@ def plan(targets, obstacles):
     return legs
 
 
+def waypoint_velocity(position, target, gain, max_speed):
+    """Request map-frame (x, y) velocity in m/s toward a target in meters.
+
+    gain is in 1/s; max_speed limits the total horizontal speed in m/s.
+    This calculation does not send a command or confirm arrival.
+    """
+    # Require two coordinates for each point before doing any arithmetic.
+    try:
+        x, y = position
+        target_x, target_y = target
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Position and target must be x/y pairs") from exc
+    # Missing, infinite or non-numeric values must never become a velocity request.
+    for value in (x, y, target_x, target_y):
+        if not _finite_number(value):
+            raise ValueError("Position and target must contain finite numbers")
+    # Gain sets how strongly to correct position error; the speed cap is m/s.
+    if not _finite_number(gain) or gain <= 0:
+        raise ValueError("gain must be a positive finite number")
+    if not _finite_number(max_speed) or max_speed <= 0:
+        raise ValueError("max_speed must be a positive finite number")
+
+    # Target minus measured position gives the remaining error in each axis.
+    # Multiplying meters by gain (1/s) makes each requested speed in m/s.
+    vx = (target_x - x) * gain
+    vy = (target_y - y) * gain
+    # hypot combines both axes: diagonal travel is faster than either axis alone.
+    speed = math.hypot(vx, vy)
+    if not math.isfinite(speed):
+        raise ValueError("Velocity request must be finite")
+    if speed > max_speed:
+        # Shrink x and y equally, preserving direction while capping total speed.
+        scale = max_speed / speed
+        vx *= scale
+        vy *= scale
+    return vx, vy
+
+
 def fly(legs, obstacles):
     import cflib.crtp
     from cflib.crazyflie import Crazyflie

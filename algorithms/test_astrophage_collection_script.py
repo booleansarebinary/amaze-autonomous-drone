@@ -440,6 +440,46 @@ class CompletePlanTests(unittest.TestCase):
             mission.plan([(3, 0)], [wall])
 
 
+class WaypointVelocityTests(unittest.TestCase):
+    def test_zero_position_error_requests_zero_velocity(self):
+        self.assertEqual(
+            mission.waypoint_velocity((0.4, -0.2), (0.4, -0.2), 1.0, 0.3),
+            (0.0, 0.0),
+        )
+
+    def test_each_axis_moves_toward_the_target_in_map_coordinates(self):
+        cases = [
+            ((0.0, 0.0), (0.2, 0.0), (0.1, 0.0)),
+            ((0.0, 0.0), (-0.2, 0.0), (-0.1, 0.0)),
+            ((0.0, 0.0), (0.0, 0.2), (0.0, 0.1)),
+            ((0.0, 0.0), (0.0, -0.2), (0.0, -0.1)),
+        ]
+        for position, target, expected in cases:
+            with self.subTest(target=target):
+                self.assertEqual(
+                    mission.waypoint_velocity(position, target, 0.5, 0.3), expected
+                )
+
+    def test_combined_request_is_capped_by_total_horizontal_speed(self):
+        vx, vy = mission.waypoint_velocity((0.0, 0.0), (1.0, 1.0), 1.0, 0.3)
+        self.assertAlmostEqual((vx * vx + vy * vy) ** 0.5, 0.3)
+        self.assertAlmostEqual(vx, vy)
+        self.assertGreater(vx, 0)
+
+    def test_invalid_measurements_or_settings_do_not_produce_a_request(self):
+        cases = [
+            ((float("nan"), 0.0), (1.0, 0.0), 1.0, 0.3),
+            ((0.0, 0.0), (float("inf"), 0.0), 1.0, 0.3),
+            ((-1e308, 0.0), (1e308, 0.0), 1.0, 0.3),
+            ((0.0, 0.0), (1.0, 0.0), 0.0, 0.3),
+            ((0.0, 0.0), (1.0, 0.0), 1.0, -0.3),
+        ]
+        for position, target, gain, max_speed in cases:
+            with self.subTest(position=position, target=target, gain=gain, max_speed=max_speed):
+                with self.assertRaises(ValueError):
+                    mission.waypoint_velocity(position, target, gain, max_speed)
+
+
 class CommandLineSafetyTests(unittest.TestCase):
     def test_import_does_not_import_crazyflie_or_start_radio_access(self):
         spec = importlib.util.spec_from_file_location(

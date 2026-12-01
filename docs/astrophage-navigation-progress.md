@@ -514,3 +514,47 @@ The cleanup was committed/pushed as `e12e62d` after approval.
 **Plain-language recap:** We shortened the record so the main decisions and
 results are easier to find. The older detail is still available in Git history.
 The code and its test results have not changed.
+
+## Offline flight-control calculation - velocity toward one waypoint
+
+**Purpose and acceptance:** Add a small pure `waypoint_velocity()` helper to the
+team lead's mission script. Given measured x/y and a target in map coordinates,
+it must point toward the target, return zero at the target, cap total horizontal
+speed, and reject invalid numbers or settings. It must not send radio commands.
+All four `WaypointVelocityTests` live in the separate test file.
+
+**How it works:** Subtract measured position from the target, then multiply
+each difference by `gain` (per second). `math.hypot` finds the combined x/y
+speed; if it exceeds `max_speed` (m/s), both components are reduced by the same
+ratio so the direction stays the same. This returns a request in the script's
+map frame, not a Crazyflie command or proof of arrival. `fly()` was not changed.
+The function now has short comments beside each step: check the input pair,
+reject unusable numbers, compute position error, combine both speed components,
+and scale them together when the cap is reached.
+
+**Executed example:** position `(0, 0)` m, target `(0.2, 0)` m, gain `0.5`/s
+and speed cap `0.3` m/s return `(0.1, 0)` m/s. An equal x/y error with a
+`0.3` m/s cap is limited by combined speed, not by each axis separately:
+for target `(1, 1)` m from `(0, 0)` m and gain `1`/s, the request is about
+`(0.212, 0.212)` m/s. `math.hypot` computes the length of that pair, which is
+`0.3` m/s; capping each axis at `0.3` separately would exceed the total limit.
+
+**TDD and results:** Before implementation,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.WaypointVelocityTests -v`
+ran 4 methods and reported 10 cases with `AttributeError` because the helper
+did not exist. After implementation and one added extreme-number case, the same
+command ran 4 methods: all passed, zero failures/errors/skips. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 47 methods: the earlier 24 planning assertion cases still failed, while
+the 4 new methods passed. `git diff --check` passed. No mutation check was due.
+
+**Limits and Git:** No radio, drone or physical flight was used. The request
+does not yet limit acceleration, check altitude or route clearance, settle at a
+waypoint, or handle stale measurements. It is not connected to `fly()`.
+The script, test file and this record are local changes; nothing was committed
+or pushed for this chunk. Next proposed chunk: pure acceleration limiting with
+elapsed time and focused fake-measurement tests.
+
+**Plain-language recap:** The script can now calculate which way to move toward
+one point and keep that request under a chosen speed. It does not fly the drone
+or decide that the drone has arrived.
