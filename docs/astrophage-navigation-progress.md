@@ -613,3 +613,50 @@ commit and push are recorded in Git history.
 horizontal or vertical route leg. If a checked point is too close to an edge
 or known obstacle, it refuses to suggest travel. This does not yet keep a
 real drone centered on the route or prove that the whole leg is clear.
+
+## Offline flight-control calculation - compare measured and requested speed
+
+**Purpose and acceptance:** Add a small `velocity_error(measured_velocity,
+requested_velocity)` helper to the team lead's script. Both inputs are x/y
+velocity pairs in the same map frame, in m/s. Return the requested-minus-
+measured difference on each axis. Reject missing, nonfinite, or overflowing
+values. Keep tests in the separate test file and make no radio calls.
+**Acceptance status:** component-by-component signed difference passed;
+equal values passed; invalid/overflowing values rejected; no flight API used.
+
+**How it works:** Subtract measured x speed from requested x speed, then do
+the same for y. The sign gives the direction of the difference: positive is
+more toward the positive axis, negative is more toward the negative axis. It
+does not by itself say which overall speed is greater. The function checks both
+inputs and the result for finite numbers. It assumes the caller supplies
+fresh measured velocity in the same coordinate frame as the request; it does
+not establish telemetry freshness or frame alignment itself. Comments beside
+the function explain why both x/y components are required, what the signed
+difference means, and why oversized results are rejected.
+
+**Executed example:** Measured `(0.1, 0.0)` m/s and requested `(0.3, 0.0)`
+m/s produce a difference of `(0.2, 0.0)` m/s. Measured `(0.3, 0.1)` m/s
+against requested `(0.3, 0.0)` m/s produces `(0.0, -0.1)` m/s.
+
+**TDD and results:** Before implementation,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.VelocityComparisonTests -v`
+ran 3 methods and failed in 6 cases with `AttributeError` because the helper
+did not yet exist. After implementation the same command ran 3 methods: all
+passed, zero failures/errors/skips. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 52 methods and retained the same 24 previously documented planning
+failures; the new comparison tests passed. No mutation checkpoint was due or
+run. No physical hardware, radio, or flight was used.
+
+**Limits, Git, and next step:** The current script does not yet feed measured
+velocity into this helper, so these results are offline calculations only.
+Velocity difference is not sideways position error relative to a route leg.
+The next proposed reviewed chunk will calculate sideways position error from
+the measured pose and active segment, then define a safe way to turn that into
+a flight request through one command owner. `fly()` was not changed. At review
+time, this script, separate test file, and progress note were uncommitted and
+unpublished; the approved commit and push are recorded in Git history.
+
+**Plain-language recap:** The script can now compare how fast we asked the
+drone to move with how fast a measurement says it moved. It does not yet use
+live drone velocity or steer the drone back toward its route.

@@ -193,6 +193,34 @@ def waypoint_velocity(position, active_segment, obstacles, gain, max_speed):
     return vx, vy
 
 
+def velocity_error(measured_velocity, requested_velocity):
+    """Return requested minus measured map-frame x/y velocity in m/s.
+
+    This only compares values supplied by the caller; it does not read the
+    drone, change a flight command, or decide whether the route is safe.
+    """
+    # Unpack x and y separately so a missing component cannot look like zero.
+    # Both pairs must already use the same map axes and meters per second.
+    try:
+        measured_x, measured_y = measured_velocity
+        requested_x, requested_y = requested_velocity
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Velocities must be x/y pairs") from exc
+    # Refuse unavailable or invalid measurements instead of comparing them.
+    for value in (measured_x, measured_y, requested_x, requested_y):
+        if not _finite_number(value):
+            raise ValueError("Velocities must contain finite numbers")
+
+    # The sign shows the direction of the difference on each map axis:
+    # positive means the request is more positive, negative means more negative.
+    error_x = requested_x - measured_x
+    error_y = requested_y - measured_y
+    # Even finite inputs can produce an unrepresentably large difference.
+    if not math.isfinite(error_x) or not math.isfinite(error_y):
+        raise ValueError("Velocity difference must be finite")
+    return error_x, error_y
+
+
 def fly(legs, obstacles):
     import cflib.crtp
     from cflib.crazyflie import Crazyflie

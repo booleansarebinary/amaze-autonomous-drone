@@ -508,6 +508,30 @@ class WaypointVelocityTests(unittest.TestCase):
                     mission.waypoint_velocity(position, active_segment, [], gain, max_speed)
 
 
+class VelocityComparisonTests(unittest.TestCase):
+    def test_matching_velocities_have_no_error(self):
+        self.assertEqual(mission.velocity_error((0.2, -0.1), (0.2, -0.1)), (0.0, 0.0))
+
+    def test_comparison_keeps_both_axes_and_direction(self):
+        # Requested minus measured: a positive value asks for more speed.
+        self.assertAlmostEqual(mission.velocity_error((0.1, 0.0), (0.3, 0.0))[0], 0.2)
+        self.assertAlmostEqual(mission.velocity_error((0.4, 0.0), (0.3, 0.0))[0], -0.1)
+        self.assertAlmostEqual(mission.velocity_error((-0.1, 0.0), (-0.3, 0.0))[0], -0.2)
+        self.assertEqual(mission.velocity_error((0.3, 0.1), (0.3, 0.0)), (0.0, -0.1))
+
+    def test_invalid_or_unrepresentable_velocity_is_rejected(self):
+        cases = [
+            ((float("nan"), 0.0), (0.0, 0.0)),
+            ((0.0, 0.0), (0.0, float("inf"))),
+            ((None, 0.0), (0.0, 0.0)),
+            ((-1e308, 0.0), (1e308, 0.0)),
+        ]
+        for measured, requested in cases:
+            with self.subTest(measured=measured, requested=requested):
+                with self.assertRaises(ValueError):
+                    mission.velocity_error(measured, requested)
+
+
 class CommandLineSafetyTests(unittest.TestCase):
     def test_import_does_not_import_crazyflie_or_start_radio_access(self):
         spec = importlib.util.spec_from_file_location(
