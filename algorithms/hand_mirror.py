@@ -11,6 +11,13 @@ like mirroring.
 
 If the drone climbs above KILL_HEIGHT it stops following and lands.
 
+Two safety rules sit on top of the hand following and don't change it:
+- Fence: the drone never moves more than FENCE_FORWARD / FENCE_SIDE from where it took
+  off (from the Flow deck's position estimate), so walls the rangers can't
+  see, like clear plastic, can't be reached. Launch it in the middle.
+- Paddle: anything within PADDLE_DISTANCE of the top ranger makes it sink
+  slowly, down to MIN_HEIGHT.
+
 Press Ctrl-C to land and exit
 """
 import logging
@@ -21,6 +28,7 @@ from collections import deque
 
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
+from cflib.crazyflie.log import LogConfig
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.positioning.motion_commander import MotionCommander
 from cflib.utils.multiranger import Multiranger
@@ -48,6 +56,15 @@ SAFE_CLEARANCE = 0.35       # (m) don't move toward an obstacle closer than this
 LIVELINESS_WINDOW = 1.0     # (s) how much rate history to measure jitter over
 SWITCH_RATIO = 2.0          # another track must jitter this many times more to steal the target
 MIN_LIVELINESS = 0.0005     # (m/s)^2 rate variance below this is too still to be a hand
+TAKEOFF_HEIGHT = 0.5        # (m) hover height; leaves room for the paddle to push it down
+# Fence for a 5 ft x 8 ft (1.52 m x 2.44 m) enclosure, launched in the middle
+# with the drone's front pointing along the 8 ft side. Each limit is half the
+# enclosure minus ~0.2 m for overshoot and the drone's own size.
+FENCE_FORWARD = 1.0         # (m) furthest it may go forward/back from takeoff (8 ft side)
+FENCE_SIDE = 0.55           # (m) furthest it may go left/right from takeoff (5 ft side)
+PADDLE_DISTANCE = 0.25      # (m) something this close above the top ranger is the paddle
+PADDLE_HOLD = 0.3           # (s) keep sinking through brief blank readings (close objects blink out)
+SINK_VELOCITY = 0.15        # (m/s) how fast the paddle pushes it down
 
 # Which axis each ranger drives, and the sign that makes "gap growing" mean
 # "move toward it". Positive x is forward, positive y is left, positive z is up.
@@ -213,6 +230,32 @@ def compute_velocities(tracks, target, front, left, height=None, back=None, righ
     return vx, vy, vz
 
 
+def apply_fence(vx, vy, position, origin):
+    """Stop any motion that would take the drone past FENCE_FORWARD / FENCE_SIDE from origin.
+
+    position and origin are (x, y) from the Flow deck's estimate. The drone
+    never yaws, so its body axes stay lined up with these.
+    """
+    dx, dy = position[0] - origin[0], position[1] - origin[1]
+    if (dx >= FENCE_FORWARD and vx > 0) or (dx <= -FENCE_FORWARD and vx < 0):
+        vx = 0.0
+    if (dy >= FENCE_SIDE and vy > 0) or (dy <= -FENCE_SIDE and vy < 0):
+        vy = 0.0
+    return vx, vy
+
+
+def start_position_log(scf):
+    """Stream the Flow deck's x/y estimate in the background; returns a dict kept up to date."""
+    state = {}
+    log = LogConfig(name='position', period_in_ms=50)
+    log.add_variable('stateEstimate.x', 'float')
+    log.add_variable('stateEstimate.y', 'float')
+    log.data_received_cb.add_callback(lambda _ts, data, _conf: state.update(data))
+    scf.cf.log.add_config(log)
+    log.start()
+    return state
+
+
 def limit_climb_rate(vz, commanded_z):
     """Limit vz so the commanded height never drops below MIN_HEIGHT.
 
@@ -237,8 +280,9 @@ def main(argv=None):
     with SyncCrazyflie(uri, cf=cf) as scf:
         scf.cf.platform.send_arming_request(True)
         time.sleep(1.0)
+        state = start_position_log(scf)
 
-        with MotionCommander(scf) as motion_commander:
+        with MotionCommander(scf, default_height=TAKEOFF_HEIGHT) as motion_commander:
             # zranger=True so .down is populated for the height limits;
             # 50 ms matches LOOP_DT so each tick sees a fresh reading.
             with Multiranger(scf, rate_ms=50, zranger=True) as multi_ranger:
@@ -248,6 +292,8 @@ def main(argv=None):
                 follower = HandFollower()
                 last_vz = 0.0
                 last_time = time.time()
+                last_paddle = float("-inf")  # time the paddle was last seen
+                origin = (state.get('stateEstimate.x', 0.0), state.get('stateEstimate.y', 0.0))
                 try:
                     while True:
                         now = time.time()
@@ -268,6 +314,14 @@ def main(argv=None):
                             back=multi_ranger.back,
                             right=multi_ranger.right,
                         )
+                        # Paddle on top: sink slowly. limit_climb_rate stops it at MIN_HEIGHT.
+                        up = multi_ranger.up
+                        if up is not None and up < PADDLE_DISTANCE:
+                            last_paddle = now
+                        if now - last_paddle < PADDLE_HOLD:
+                            vz = -SINK_VELOCITY
+                        position = (state.get('stateEstimate.x', origin[0]), state.get('stateEstimate.y', origin[1]))
+                        vx, vy = apply_fence(vx, vy, position, origin)
                         vz = limit_climb_rate(vz, commanded_z)
                         motion_commander.start_linear_motion(vx, vy, vz)
                         last_vz, last_time = vz, now
