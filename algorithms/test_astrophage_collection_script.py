@@ -3,6 +3,7 @@
 import builtins
 import importlib.util
 import io
+import math
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -549,6 +550,51 @@ class SegmentPositionErrorTests(unittest.TestCase):
             with self.subTest(position=position, segment=active_segment):
                 with self.assertRaises(ValueError):
                     mission.segment_position_error(position, active_segment)
+
+
+class CorrectedVelocityTests(unittest.TestCase):
+    def assert_velocity(self, requested, error, gain, limit, expected):
+        actual = mission.corrected_velocity(requested, error, gain, limit)
+        for component, wanted in zip(actual, expected):
+            self.assertAlmostEqual(component, wanted)
+
+    def test_corrects_both_sides_of_a_horizontal_route(self):
+        route = mission.waypoint_velocity(
+            (0.7, 1.2), ((0.5, 1.0), (1.5, 1.0)), [], 1.0, 0.3
+        )
+        above = mission.segment_position_error((0.7, 1.2), ((0.5, 1.0), (1.5, 1.0)))
+        below = mission.segment_position_error((0.7, 0.8), ((0.5, 1.0), (1.5, 1.0)))
+        self.assert_velocity(route, above, 0.5, 0.5, (0.3, -0.1))
+        self.assert_velocity(route, below, 0.5, 0.5, (0.3, 0.1))
+
+    def test_corrects_vertical_route_and_endpoint_overshoot(self):
+        self.assert_velocity((0.0, -0.2), (-0.2, 0.0), 0.5, 0.5, (-0.1, -0.2))
+        error = mission.segment_position_error((1.8, 1.2), ((0.5, 1.0), (1.5, 1.0)))
+        self.assert_velocity((0.0, 0.0), error, 0.5, 0.5, (-0.15, -0.1))
+
+    def test_no_position_error_preserves_route_request(self):
+        self.assert_velocity((0.2, 0.0), (0.0, 0.0), 1.0, 0.3, (0.2, 0.0))
+
+    def test_combined_speed_is_limited_without_reversing_direction(self):
+        actual = mission.corrected_velocity((0.3, 0.0), (0.0, -0.4), 1.0, 0.3)
+        self.assertAlmostEqual(math.hypot(*actual), 0.3)
+        self.assertGreater(actual[0], 0.0)
+        self.assertLess(actual[1], 0.0)
+
+    def test_invalid_inputs_are_rejected(self):
+        cases = [
+            ((float("nan"), 0.0), (0.0, 0.0), 1.0, 0.3),
+            ((0.1, 0.0), (None, 0.0), 1.0, 0.3),
+            ((0.1,), (0.0, 0.0), 1.0, 0.3),
+            ((0.1, 0.0), (0.0, 0.0), 0.0, 0.3),
+            ((0.1, 0.0), (0.0, 0.0), 1.0, -0.3),
+            ((1e308, 0.0), (1e308, 0.0), 2.0, 0.3),
+            ((1.5e308, 1.5e308), (0.0, 0.0), 1.0, 0.3),
+        ]
+        for route, error, gain, limit in cases:
+            with self.subTest(route=route, error=error, gain=gain, limit=limit):
+                with self.assertRaises(ValueError):
+                    mission.corrected_velocity(route, error, gain, limit)
 
 
 class VelocityComparisonTests(unittest.TestCase):

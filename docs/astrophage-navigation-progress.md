@@ -854,3 +854,61 @@ the script, tests, and progress note are uncommitted and unpushed.
 the drone appears to be from the route piece it is currently following. The
 script changes which piece it checks as the existing flight code moves between
 waypoints. It still flies the old way and does not steer from this error.
+
+## Combine route travel with signed position correction
+
+**Purpose and acceptance:** Add one small function in the team lead's script
+that accepts the outputs of `waypoint_velocity()` and
+`segment_position_error()`, adds a correction toward the finite route segment,
+and limits the total horizontal speed. It must preserve direction, handle
+both axes and endpoint overshoot, reject invalid values, and send no flight
+commands. Tests remain in the separate test file.
+
+**Files and behavior:** Added `corrected_velocity(route_velocity,
+position_error, gain, max_speed)` with explanatory comments in
+`algorithms/astrophage_collection_script.py`. Added five
+`CorrectedVelocityTests` methods in
+`algorithms/test_astrophage_collection_script.py`. This section updates the
+existing progress document. `fly()` and its command calls are unchanged.
+
+**How it works:** Both inputs are x/y pairs in the map frame. The route
+request is meters per second; signed position error is meters. For each axis,
+the function adds `gain * position_error` to the route request. `gain` is per
+second, so the added correction is meters per second. It then limits the
+combined horizontal speed to `max_speed` meters per second, scaling both axes
+by the same proportion. This can request a small diagonal correction while
+following an otherwise cardinal A* segment. It is a *requested* velocity,
+not a measurement or a flight command. No new setting was added to the
+script: a future caller must supply a validated gain and speed limit.
+
+**Executed example:** For a horizontal route request `(0.3, 0.0)` m/s and
+signed position error `(0.0, -0.2)` m, gain `0.5` per second produces
+`(0.3, -0.1)` m/s with a `0.5` m/s limit. The negative y component points
+back toward the route. An endpoint overshoot with error `(-0.3, -0.2)` m,
+zero route request, and the same gain produces `(-0.15, -0.1)` m/s.
+
+**Acceptance and test results:** Before implementation,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.CorrectedVelocityTests -v`
+ran five methods and failed in ten cases because the function was missing.
+After implementation, the same command ran five tests, all passed, zero
+failures/errors/skips. An additional large-input case initially used numbers
+that did not actually overflow; after correcting the test input, it verified
+that an infinite combined speed is rejected. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 69 tests and retained the same 24 known planning failures; no new
+correction test failed. `git diff --check` passed with only Git's line-ending
+warning. No mutation checkpoint was due or run. No radio, drone, or physical
+positioning was used.
+
+**Limits and next step:** This pure calculation does not prove that its
+suggested movement keeps obstacle clearance or operating bounds. The current
+point checks and planned route do not validate every continuous correction
+segment. It also does not use measured velocity for damping, limit
+acceleration, or confirm arrival. A later reviewed chunk must validate the
+proposed movement and command semantics before `fly()` can use it. At review,
+the script, tests, and progress note are uncommitted and unpushed.
+
+**Plain-language recap:** The new function takes the direction the route
+already asked for, adds a small push back toward the route when the drone is
+off it, and keeps the combined request within a speed limit. It does not
+command the drone yet.

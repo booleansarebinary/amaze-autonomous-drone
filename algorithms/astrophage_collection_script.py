@@ -233,6 +233,47 @@ def segment_position_error(position, active_segment):
     return error_x, error_y
 
 
+def corrected_velocity(route_velocity, position_error, gain, max_speed):
+    """Combine route travel and position correction into a map-frame request.
+
+    route_velocity comes from waypoint_velocity() in m/s; position_error comes
+    from segment_position_error() in meters. This returns m/s, not a command.
+    """
+    # Read both axes from the existing helpers. Neither a missing value nor an
+    # invalid gain may become a movement request.
+    try:
+        route_x, route_y = route_velocity
+        error_x, error_y = position_error
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Route velocity and position error must be x/y pairs") from exc
+    for value in (route_x, route_y, error_x, error_y):
+        if not _finite_number(value):
+            raise ValueError("Route velocity and position error must be finite")
+    if not _finite_number(gain) or gain <= 0:
+        raise ValueError("gain must be a positive finite number")
+    if not _finite_number(max_speed) or max_speed <= 0:
+        raise ValueError("max_speed must be a positive finite number")
+
+    # Convert the signed position error from meters to meters per second and
+    # add it to the already calculated request along the active route segment.
+    # A small sideways error can therefore request movement back toward it.
+    vx = route_x + gain * error_x
+    vy = route_y + gain * error_y
+    if not math.isfinite(vx) or not math.isfinite(vy):
+        raise ValueError("Corrected velocity must be finite")
+
+    # math.hypot measures the combined x/y speed (the square root of their
+    # squared speeds). Scaling both axes equally keeps their directions and
+    # relative amounts while limiting the complete horizontal request.
+    speed = math.hypot(vx, vy)
+    if not math.isfinite(speed):
+        raise ValueError("Corrected speed must be finite")
+    if speed > max_speed:
+        vx = vx / speed * max_speed
+        vy = vy / speed * max_speed
+    return vx, vy
+
+
 def velocity_error(measured_velocity, requested_velocity):
     """Return requested minus measured map-frame x/y velocity in m/s.
 
