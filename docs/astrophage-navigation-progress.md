@@ -727,3 +727,130 @@ recorded in Git history.
 the drone moved since the last usable update. If the time evidence is missing
 or unsuitable, it says velocity is unavailable. It does not adjust the route
 or fly differently yet.
+
+## Signed position error from the active route segment
+
+**Purpose and acceptance:** Build directly on the team lead's mission script.
+Given a measured x/y position and one horizontal or vertical route segment,
+return the signed x/y distance in meters back to the nearest point on that
+finite segment. Handle either travel direction, positions past an endpoint,
+and a segment whose endpoints coincide. Reject malformed, nonfinite, diagonal,
+or unrepresentably large inputs. Keep tests outside the runtime script. This
+chunk makes no flight request and does not change `fly()`.
+
+**Files and functions:** Added `segment_position_error(position,
+active_segment)` in `algorithms/astrophage_collection_script.py`, with comments
+explaining each decision. Added `SegmentPositionErrorTests` in
+`algorithms/test_astrophage_collection_script.py`. This section updates the
+existing progress record. Existing planning, velocity helpers, and flight
+calls are unchanged.
+
+**How it works:** For a horizontal segment, its y coordinate is the route y.
+The nearest route x is the measured x while between the endpoints, or the
+nearest endpoint x after an overshoot. For a vertical segment, exchange x and
+y. Subtract measured coordinates from that nearest route point. The result
+keeps direction: a negative y means the route lies toward decreasing y.
+`abs()` of a returned component gives its distance without direction. A
+zero-length segment simply points back to its only endpoint. The helper does
+not decide whether an error is acceptable, check obstacles/bounds, calculate
+velocity, or command the drone. Those decisions remain separate.
+
+**Executed test example:** On a horizontal segment from `(0.5, 1.0)` to
+`(1.5, 1.0)` meters, measured position `(0.7, 1.2)` returns approximately
+`(0.0, -0.2)` meters: the route is 0.2 m toward decreasing y. At `(1.8, 1.2)`,
+the nearest point is the endpoint `(1.5, 1.0)`, so the result is approximately
+`(-0.3, -0.2)` rather than treating the line as infinite.
+
+**Acceptance and test results:** Tests first: the five new test methods ran and
+failed in nine cases with `AttributeError` because the helper did not exist.
+After implementation, the exact command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.SegmentPositionErrorTests -v`
+ran 5 tests, all passed, zero failures/errors/skips. They cover both sides of
+both axes, reverse endpoints, endpoint overshoot, zero length, malformed and
+nonfinite data, diagonal legs, and arithmetic overflow. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 63 tests and failed in the same 24 previously recorded planning cases;
+no new segment-error test failed. Those planning defects remain untouched per
+the earlier review decision. `git diff --check` passed (Git printed a line
+ending conversion warning only). No mutation checkpoint was due or run.
+
+**Limits and next step:** The output is a position error, not measured
+velocity or a safe velocity command. The script still does not check complete
+segments for mapped obstacle clearance, and this helper alone cannot establish
+route compliance or safe physical correction. A later small chunk can use
+this signed error together with existing validators to propose a bounded
+sideways velocity, then separately review any connection to `fly()`.
+Everything here was tested offline; no radio, drone, or physical positioning
+was used. At review time the script, separate tests, and this progress note
+are uncommitted and unpushed.
+
+**Plain-language recap:** The script can now say how far, and in which
+direction, the drone's reported position is from the current piece of route.
+It handles a drone that has gone beyond the piece's end. It does not yet steer.
+
+## Report route error on position updates during flight
+
+**Purpose and acceptance:** Call the reviewed `segment_position_error()` helper
+from `fly()`'s existing position callback throughout its logged flight phases.
+Use the route leg currently being traversed; while paused at a waypoint, use
+that waypoint as a zero-length segment. Ignore duplicate, invalid, or widely
+spaced position packets for this report. Keep existing movement calls unchanged
+and do not claim that a reported error means arrival or safe correction.
+
+**Files and functions:** `algorithms/astrophage_collection_script.py` now keeps
+`active_segment` inside `fly()`. It starts at `(HOME, HOME)`, changes to the
+next route leg just before each blocking `pc.go_to()` call, and returns to a
+zero-length segment at that waypoint after the call. The existing
+`current_position_received()` callback prints the signed route error in meters
+for each accepted position update. Comments explain these transitions. A
+focused mocked flight test was added to the separate
+`algorithms/test_astrophage_collection_script.py`. This progress note is the
+only documentation changed for the chunk.
+
+**How it works:** When a position packet arrives, the callback already
+translates its x/y coordinates into the script's map frame and checks its
+device timestamp for a new usable sample. For each accepted position, it
+passes the map x/y and current `active_segment` to the helper. The result is
+printed as x/y meters toward the route. The first packet establishes a
+position; later packets need a timely forward timestamp. A repeated timestamp
+or excessive gap does not create another route-error report. The existing
+boundary and obstacle point checks still run separately. This is observation
+only: it does not advance a waypoint, correct steering, or send any new command.
+
+**Executed mock example:** During a mocked route from `(1.0, 1.0)` to
+`(1.2, 1.0)` meters, a packet for `(1.1, 1.05)` was evaluated against that
+leg, giving approximately `(0.0, -0.05)` meters. A repeated packet at the
+same device timestamp and a later packet after an excessive gap were ignored.
+During the pause at `(1.2, 1.0)`, the active segment was `(1.2, 1.0)` to
+itself. The return leg used `(1.2, 1.0)`
+to `(1.0, 1.0)`. The test emitted packets at start, travel, pause, return, and
+post-return, and verified the segment passed to the helper each time.
+
+**Acceptance and test results:** Before the integration, the new mocked test
+failed because `segment_position_error()` was never called by `fly()`.
+Afterward,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.MeasuredVelocityTests algorithms.test_astrophage_collection_script.SegmentPositionErrorTests -v`
+ran 12 tests, all passed, zero failures/errors/skips. The flight test mocks
+all Crazyflie modules; it also confirms the existing two `go_to()` calls and
+log cleanup. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 64 tests and retained the same 24 known planning failures; the new flight
+integration test passed. `git diff --check` passed, with only Git's line-ending
+conversion warning. Mutation checks were not due or run. No radio or physical
+drone was used.
+
+**Limits and next step:** The first segment still assumes configured `HOME`
+is the true measured origin; the estimator reset does not verify map
+alignment. The log callback uses device timestamp progression, but does not
+yet establish host freshness, estimator health, or physical accuracy. A
+blocking `go_to()` return is still not proof of measured arrival. The new
+error report is not a correction or a fault response; complete route-segment
+obstacle checking also remains unresolved. Next, review a small bounded
+sideways velocity-request helper that combines this signed error with the
+existing safety checks, before any command-sending integration. At review,
+the script, tests, and progress note are uncommitted and unpushed.
+
+**Plain-language recap:** Each new usable position report now says how far
+the drone appears to be from the route piece it is currently following. The
+script changes which piece it checks as the existing flight code moves between
+waypoints. It still flies the old way and does not steer from this error.

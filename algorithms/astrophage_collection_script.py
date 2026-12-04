@@ -195,6 +195,44 @@ def waypoint_velocity(position, active_segment, obstacles, gain, max_speed):
     return vx, vy
 
 
+def segment_position_error(position, active_segment):
+    """Return signed x/y meters from a measured point to a finite A* segment.
+
+    The sign gives the direction back toward the route. Take abs() of each
+    result to get distance on that axis; this helper does not send a command.
+    """
+    # Read the measured position and both route endpoints. Missing coordinates
+    # cannot be interpreted as zero because that would invent a drone position.
+    try:
+        x, y = position
+        (start_x, start_y), (end_x, end_y) = active_segment
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Position and segment points must be x/y pairs") from exc
+    for value in (x, y, start_x, start_y, end_x, end_y):
+        if not _finite_number(value):
+            raise ValueError("Position and segment must contain finite numbers")
+
+    # A* segments run along one grid axis. On a horizontal segment, the nearest
+    # route y is constant; x stays at the measured x while it lies between the
+    # endpoints. The min/max clamp sends an overshoot back to the endpoint.
+    if start_y == end_y:
+        nearest_x = min(max(x, min(start_x, end_x)), max(start_x, end_x))
+        nearest_y = start_y
+    elif start_x == end_x:
+        # The same rule applies with the axes exchanged for a vertical leg.
+        nearest_x = start_x
+        nearest_y = min(max(y, min(start_y, end_y)), max(start_y, end_y))
+    else:
+        raise ValueError("Active segment must be horizontal or vertical")
+
+    # Subtract the measured point from the nearest point on the finite leg.
+    # A zero-length leg naturally uses its one endpoint on both axes.
+    error_x, error_y = nearest_x - x, nearest_y - y
+    if not math.isfinite(error_x) or not math.isfinite(error_y):
+        raise ValueError("Segment position error must be finite")
+    return error_x, error_y
+
+
 def velocity_error(measured_velocity, requested_velocity):
     """Return requested minus measured map-frame x/y velocity in m/s.
 
@@ -291,6 +329,10 @@ def fly(legs, obstacles):
         reset_estimator(scf)  # makes the current spot (0, 0); waits until it settles
 
         last_position_sample = None
+        # The route starts at the configured HOME. Until a waypoint is active,
+        # compare measured positions with that one point (a zero-length leg).
+        # HOME is still an assumption here, not a verified measured origin.
+        active_segment = (HOME, HOME)
 
         """I will have no idea how this works tommorrow, only god can answer ur questions sorry"""
         def current_position_received(timestamp, data, log_config): # Library should automatically pass parameters...
@@ -304,6 +346,7 @@ def fly(legs, obstacles):
             # Each new position packet gets compared with the last usable one.
             # The first packet, a repeat, or a large time gap has no velocity.
             current_sample = (timestamp, (x, y, z))
+            accepted_position = False
             try:
                 velocity = measured_velocity(
                     last_position_sample, current_sample, MAX_VELOCITY_GAP_MS
@@ -321,12 +364,28 @@ def fly(legs, obstacles):
                         and timestamp < MAX_VELOCITY_GAP_MS
                     )
                 ):
+                    # The first sample can establish a position. After that,
+                    # require a timely second sample; a long gap only restarts
+                    # the velocity baseline, not route-error evidence.
+                    accepted_position = last_position_sample is None or velocity is not None
                     last_position_sample = current_sample
                 if velocity is None:
                     print("Velocity unavailable: need two timely position samples")
                 else:
                     vx, vy, vz = velocity
                     print(f"velocity: x={vx:.3f}, y={vy:.3f}, z={vz:.3f} m/s")
+
+            # Compare every accepted position packet with the route piece that
+            # was active when this callback ran. This continues while go_to()
+            # blocks, during waypoint pauses, and after the last route leg.
+            # It reports error only; it does not change or stop flight.
+            if accepted_position:
+                try:
+                    error_x, error_y = segment_position_error((x, y), active_segment)
+                except ValueError as exc:
+                    print(f"Route error unavailable: {exc}")
+                else:
+                    print(f"route error: x={error_x:.3f}, y={error_y:.3f} m")
         
             print (
                 f"position: x={x:.3f}m, "
@@ -361,9 +420,16 @@ def fly(legs, obstacles):
                 default_velocity=SPEED,
                 controller=PositionHlCommander.CONTROLLER_PID,
             ) as pc:
+                previous_waypoint = HOME
                 for i, (stop, waypoints) in enumerate(legs):
                     for x, y in waypoints:
+                        # Set the active leg before the blocking movement call
+                        # so incoming position packets use the correct route.
+                        active_segment = (previous_waypoint, (x, y))
                         pc.go_to(x - HOME[0], HOME[1] - y)  # our +y is right; Crazyflie's +y is left
+                        previous_waypoint = (x, y)
+                        # While waiting at this waypoint, compare with its point.
+                        active_segment = (previous_waypoint, previous_waypoint)
                     if i < len(legs) - 1:
                         print(f"Hovering at {stop} for {HOVER_S:g} s")
                         time.sleep(HOVER_S)

@@ -510,6 +510,47 @@ class WaypointVelocityTests(unittest.TestCase):
                     mission.waypoint_velocity(position, active_segment, [], gain, max_speed)
 
 
+class SegmentPositionErrorTests(unittest.TestCase):
+    def assert_error(self, position, segment, expected):
+        actual = mission.segment_position_error(position, segment)
+        for component, wanted in zip(actual, expected):
+            self.assertAlmostEqual(component, wanted)
+
+    def test_horizontal_segment_reports_sideways_error_with_direction(self):
+        segment = ((0.5, 1.0), (1.5, 1.0))
+        self.assert_error((0.7, 1.2), segment, (0.0, -0.2))
+        self.assert_error((0.7, 0.8), segment, (0.0, 0.2))
+        self.assert_error((1.0, 1.0), segment, (0.0, 0.0))
+
+    def test_vertical_segment_reports_sideways_error_with_direction(self):
+        segment = ((1.0, 0.5), (1.0, 1.5))
+        self.assert_error((1.2, 0.7), segment, (-0.2, 0.0))
+        self.assert_error((0.8, 0.7), segment, (0.2, 0.0))
+        self.assert_error((1.2, 0.7), ((1.0, 1.5), (1.0, 0.5)), (-0.2, 0.0))
+
+    def test_past_an_endpoint_error_points_back_to_the_finite_segment(self):
+        self.assert_error((1.8, 1.2), ((0.5, 1.0), (1.5, 1.0)), (-0.3, -0.2))
+        self.assert_error((1.2, 0.2), ((1.0, 1.5), (1.0, 0.5)), (-0.2, 0.3))
+
+    def test_zero_length_segment_uses_its_only_point(self):
+        self.assert_error((1.2, 0.8), ((1.0, 1.0), (1.0, 1.0)), (-0.2, 0.2))
+
+    def test_invalid_measurement_or_segment_is_rejected(self):
+        segment = ((0.5, 1.0), (1.5, 1.0))
+        cases = [
+            ((float("nan"), 1.0), segment),
+            ((1.0, None), segment),
+            ((1.0, 1.0), ((0.5, 1.0), (float("inf"), 1.0))),
+            ((1.0, 1.0), ((0.5, 1.0), (1.5, 1.2))),
+            ((1.0,), segment),
+            ((-1e308, 1.0), ((1e308, 1.0), (1e308, 1.0))),
+        ]
+        for position, active_segment in cases:
+            with self.subTest(position=position, segment=active_segment):
+                with self.assertRaises(ValueError):
+                    mission.segment_position_error(position, active_segment)
+
+
 class VelocityComparisonTests(unittest.TestCase):
     def test_matching_velocities_have_no_error(self):
         self.assertEqual(mission.velocity_error((0.2, -0.1), (0.2, -0.1)), (0.0, 0.0))
@@ -656,6 +697,93 @@ class MeasuredVelocityTests(unittest.TestCase):
         modules["cflib.crazyflie.log"].LogConfig.assert_called_once_with(
             name="Position", period_in_ms=mission.POSITION_LOG_PERIOD_MS
         )
+        position_log.stop.assert_called_once()
+
+    def test_flight_position_updates_use_the_active_segment(self):
+        callbacks = []
+        position_log = MagicMock()
+        position_log.data_received_cb.add_callback.side_effect = callbacks.append
+        cf = SimpleNamespace(
+            param=SimpleNamespace(get_value=lambda name: "1"),
+            log=MagicMock(), platform=MagicMock(),
+        )
+        connection = MagicMock()
+        connection.__enter__.return_value = SimpleNamespace(cf=cf)
+        commander = MagicMock()
+        commander.CONTROLLER_PID = "pid"
+        pc = commander.return_value.__enter__.return_value
+
+        def fake_module(name, **members):
+            module = ModuleType(name)
+            module.__dict__.update(members)
+            return module
+
+        crtp = fake_module("cflib.crtp", init_drivers=MagicMock())
+        modules = {
+            "cflib": fake_module("cflib", crtp=crtp),
+            "cflib.crtp": crtp,
+            "cflib.crazyflie": fake_module("cflib.crazyflie", Crazyflie=MagicMock(return_value=cf)),
+            "cflib.crazyflie.syncCrazyflie": fake_module(
+                "cflib.crazyflie.syncCrazyflie", SyncCrazyflie=MagicMock(return_value=connection)
+            ),
+            "cflib.crazyflie.log": fake_module(
+                "cflib.crazyflie.log", LogConfig=MagicMock(return_value=position_log)
+            ),
+            "cflib.positioning": fake_module("cflib.positioning"),
+            "cflib.positioning.position_hl_commander": fake_module(
+                "cflib.positioning.position_hl_commander", PositionHlCommander=commander
+            ),
+            "cflib.utils": fake_module("cflib.utils"),
+            "cflib.utils.reset_estimator": fake_module(
+                "cflib.utils.reset_estimator", reset_estimator=MagicMock()
+            ),
+        }
+
+        def emit(timestamp, x, y):
+            self.assertEqual(len(callbacks), 1)
+            callbacks[0](timestamp, {
+                "stateEstimate.x": x - mission.HOME[0],
+                "stateEstimate.y": mission.HOME[1] - y,
+                "stateEstimate.z": 0.3,
+            }, position_log)
+
+        def first_leg(*args):
+            emit(1100, 1.1, 1.05)
+            emit(1100, 1.15, 1.05)  # Repeated packet is not new route evidence.
+
+        def return_leg(*args):
+            emit(1300, 1.1, 1.0)
+
+        commander.return_value.__enter__.side_effect = lambda: (emit(1000, 1.0, 1.0), pc)[1]
+        route_updates = iter((first_leg, return_leg))
+        pc.go_to.side_effect = lambda *args: next(route_updates)(*args)
+        def after_landing(prompt):
+            emit(1400, 1.0, 1.0)
+            emit(2000, 1.0, 1.0)  # Gap exceeds MAX_VELOCITY_GAP_MS.
+            return ""
+        output = io.StringIO()
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(mission.time, "sleep", side_effect=lambda seconds: emit(1200, 1.2, 1.0)
+                         if seconds == mission.HOVER_S else None),
+            patch("builtins.input", side_effect=after_landing),
+            patch.object(mission, "segment_position_error", wraps=mission.segment_position_error) as error,
+            redirect_stdout(output),
+        ):
+            mission.fly([
+                ((1.2, 1.0), [(1.2, 1.0)]),
+                ((1.0, 1.0), [(1.0, 1.0)]),
+            ], [])
+
+        self.assertEqual([call.args[1] for call in error.call_args_list], [
+            ((1.0, 1.0), (1.0, 1.0)),
+            ((1.0, 1.0), (1.2, 1.0)),
+            ((1.2, 1.0), (1.2, 1.0)),
+            ((1.2, 1.0), (1.0, 1.0)),
+            ((1.0, 1.0), (1.0, 1.0)),
+        ])
+        self.assertIn("route error:", output.getvalue())
+        self.assertEqual(pc.go_to.call_count, 2)
         position_log.stop.assert_called_once()
 
 
