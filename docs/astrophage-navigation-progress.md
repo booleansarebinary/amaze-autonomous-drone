@@ -912,3 +912,174 @@ the script, tests, and progress note are uncommitted and unpushed.
 already asked for, adds a small push back toward the route when the drone is
 off it, and keeps the combined request within a speed limit. It does not
 command the drone yet.
+
+## World-velocity command boundary for future measured correction
+
+**Purpose and acceptance:** Establish one tested call from the existing
+single-file mission script to Crazyflie's world-frame velocity API. Accept a
+corrected map-frame x/y request and an explicit vertical speed, preserve the
+current y-axis convention, reject invalid/over-limit values before any flight
+API call, and never use motor-stop for correction. Do not connect this to
+`fly()` while its high-level commander still owns travel and landing.
+
+**Files and functions:** Added the commented `send_map_velocity(crazyflie,
+velocity, vertical_velocity)` in
+`algorithms/astrophage_collection_script.py`; added two
+`WorldVelocityCommandTests` in the separate
+`algorithms/test_astrophage_collection_script.py`; updated this progress note.
+The existing `fly()` and `PositionHlCommander` calls are unchanged.
+
+**How it works:** The function checks that the x/y/z velocities are finite and
+that horizontal and vertical speeds do not exceed the existing `SPEED`
+constant (currently 0.3 m/s). It flips map y once, matching the script's
+existing estimator-to-map convention, then calls
+`crazyflie.commander.send_velocity_world_setpoint(x, -y, z, 0.0)`. The final
+zero is yaw rate in degrees per second. This one call does not sustain a
+movement, hold a position, take off, or land. `SPEED` is not a validated
+physical setting; changing it requires restarting the script.
+
+**Executed mock example:** Combining route speed `(0.2, 0.0)` m/s with
+position error `(0.0, 0.1)` m at gain `0.5` per second yields
+`(0.2, 0.05)` m/s in map axes. The mocked library received
+`(0.2, -0.05, 0.03, 0.0)` for world x/y/z velocity and yaw rate. Invalid,
+missing, or over-limit inputs produced no library movement call.
+
+**Acceptance and test results:** Before implementation,
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.WorldVelocityCommandTests -v`
+ran 2 methods and failed in 5 cases because `send_map_velocity()` was absent.
+After implementation, the same command ran 2 tests, all passed, zero
+failures/errors/skips. The full command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 71 tests and retained the same 24 known planning failures; the new tests
+passed. `git diff --check` passed with only a line-ending warning. No
+mutation checkpoint was due or run. No radio or physical drone was used.
+
+**Command ownership and limits:** Installed `cflib` 0.1.33 confirms
+`PositionHlCommander.go_to()` blocks while a firmware high-level trajectory
+runs; its context manager also takes off and lands. A direct low-level
+velocity setpoint disables the high-level source until the priority is
+explicitly released. Bitcraze documents this interaction in its
+[commander framework](https://www.bitcraze.io/documentation/repository/crazyflie-firmware/master/functional-areas/sensor-to-control/commanders_setpoints/)
+and documents world-frame velocity units in the
+[Python commander API](https://www.bitcraze.io/documentation/repository/crazyflie-lib-python/master/api/cflib/crazyflie/commander/).
+Calling the new function from the telemetry callback inside the current
+`go_to()` loop would compete with that trajectory and could prevent the
+existing landing path from taking command. A single feedback loop must first
+own travel, check fresh measurements/route/clearance, send setpoints at a
+verified cadence, and hand command ownership back for controlled landing.
+The current map/estimator frame alignment, vertical response, firmware
+priority behavior, and watchdog timing are not physically verified. This
+chunk does not make flight correction ready.
+
+**Next small chunk and Git status:** Review replacing one blocking `go_to()`
+leg with a mocked measured-pose feedback loop and an explicit handoff for
+landing. Keep the new sender unused by live `fly()` until its checks and
+handoff tests pass. At review, the script, separate tests, and this progress
+note are uncommitted and unpushed.
+
+**Plain-language recap:** The script now has a tested way to hand one
+corrective speed request to the Crazyflie library. It does not yet call that
+function during flight, because the old flight helper would still be in
+charge and the two command styles would conflict.
+
+## Measured correction during route legs and target pauses
+
+**Purpose and acceptance:** Replace blocking `go_to()` travel with one
+command loop that uses fresh measured positions. The loop must request
+movement back toward the active route, reject mapped walls and boundaries,
+confirm arrival from position and measured speed over time, maintain feedback
+during target pauses, and release low-level command priority before the
+existing controlled-landing context exits. All automated flight calls remain
+mocked. This section supersedes the previous section's statement that
+`send_map_velocity()` is unused by `fly()`.
+
+**Files and functions:** In `algorithms/astrophage_collection_script.py`,
+`segment_has_clearance()` checks the complete finite route leg and each
+proposed short movement against conservatively expanded obstacle rectangles.
+`follow_segment()` reads accepted telemetry snapshots, calculates route and
+sideways velocity from the existing helpers, sends velocity setpoints, and
+requires settled arrival. `fly()` now calls it for each leg and target pause
+instead of using blocking `go_to()` and an uncorrected `sleep()`; it releases
+low-level priority so `PositionHlCommander` can request landing. New
+provisional constants near the script's existing settings expose cadence,
+freshness, travel timeout, arrival tolerances, settling time and gain.
+Focused mocked tests are in `algorithms/test_astrophage_collection_script.py`.
+
+**How it works, plainly:** A telemetry callback stores the latest accepted
+device timestamp, host receipt time and measured x/y/z. The command loop
+requires two timely samples before travel. Each new sample yields a speed
+request along the current cardinal route leg plus a sideways request toward
+the nearest point on that finite leg. The total request is limited by
+`SPEED`. Before sending it, the loop checks the current position, the whole
+active leg, and the short proposed movement against mapped obstacles and
+edges. It checks altitude separately. A pose at the target only counts as
+arrival after measured horizontal speed is low and fresh packets keep it
+within tolerance for the settling interval. During a target pause, the same
+loop continues correcting toward that target. The loop raises a fault on
+invalid or stale evidence; `fly()` then releases command priority and lets
+the commander context request controlled landing. A lost radio link cannot
+be assumed to deliver that landing command.
+
+**Executed mock example:** On a horizontal leg from `(0.5, 1.0)` to
+`(1.0, 1.0)` meters, a measured pose `(0.7, 1.2, 0.3)` is 0.2 m to one side.
+The next usable sample `(0.8, 1.1, 0.3)` causes the mocked world-velocity API
+to receive a request with positive x and positive world y: the latter is
+map-negative y after the existing sign flip, toward the route. All requests
+in that test stayed within the configured 0.3 m/s speed cap. This example
+used fake positions and a fake clock, not a drone.
+
+**Acceptance results:** Fresh sideways correction: passed in a mock test.
+Whole-leg wall crossing: rejected before sending a command. Stale,
+out-of-order or unsafe measured pose: rejected in focused tests. Target pause
+feedback and measured settling: passed with fake samples. `fly()` integration:
+the mocked test confirmed three follower calls for outbound travel, target
+pause and return, no `go_to()` call, and priority release before exit. A
+separate mocked clearance fault also released velocity priority, entered the
+commander context's landing exit, stopped telemetry and never called the
+low-level motor-stop API.
+Physical path tracking, frame alignment, command timing, landing and
+link-loss behavior: pending hardware verification.
+
+**Exact tests and failures:** Tests for the new helper first failed because
+`follow_segment()` did not exist. After implementation, the focused command
+`& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script.MeasuredSegmentFollowerTests algorithms.test_astrophage_collection_script.MeasuredVelocityTests algorithms.test_astrophage_collection_script.WorldVelocityCommandTests -q`
+ran 15 tests: 15 passed, zero failures/errors/skips. An old mocked `fly()`
+test initially failed because its mock did not accept the new pause argument;
+that test was updated to represent the new call and then passed. The full
+command `& C:\Users\victo\amaze-test-flight\.venv\Scripts\python.exe -B -m unittest algorithms.test_astrophage_collection_script -q`
+ran 77 tests and still had the 24 known planning/bounds failures the user
+asked to leave untouched. These are real failures and prevent claiming the
+whole file passes.
+
+**Mutation checkpoint:** A passing baseline of 10 correction/follower tests
+was established in an isolated temporary copy with no radio calls. Reversing
+the sideways correction sign caused four behavioral test failures, including
+the test requiring motion toward the route. Disabling the obstacle rectangle
+intersection caused the wall-crossing test to fail because it no longer
+rejected the leg before travel. The correct script was restored to the copy;
+the same 10 tests passed again. No deliberate fault is in the working tree.
+
+**Limits and next proposed chunk:** `CLEARANCE` remains a minimum mapped
+wall/edge margin, not a trigger that waits until the drone enters that
+margin. Waiting would be too late in a narrow maze. The new conservative
+rectangle check may close some corners that Euclidean clearance allows.
+The actual footprint, tracking/braking allowance, map-to-estimator alignment,
+telemetry timing, estimator health, first measured-pose connection, command
+watchdog and landing handoff are unverified. There is no acceleration limit
+or full physical fault-response validation. Do not treat this as flight-ready.
+The mocked fault-and-landing handoff test is now included above. The next
+small chunk should validate the initial measured-pose connection before an
+operator test.
+The script, separate tests and this note are uncommitted; nothing was pushed.
+
+**Plain-language recap:** The script now recalculates its travel command from
+measured positions, steers back toward the planned line when it drifts, and
+keeps doing that while pausing at a target. If the supplied map or position
+data says travel is unsafe, it stops issuing route commands and requests the
+existing landing path. This has only been exercised with fake drone data.
+
+**Target-pause adjustment:** At the operator's request, `HOVER_S` in the
+mission script changed from 3.0 to 4.0 seconds. `fly()` already passes this
+setting to the measured target-hold loop, so no new flight path or test helper
+was needed. The focused mocked follower tests still pass; a four-second
+physical hover has not been tested. This adjustment remains uncommitted.

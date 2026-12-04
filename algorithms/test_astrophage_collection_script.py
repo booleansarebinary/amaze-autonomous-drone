@@ -597,6 +597,128 @@ class CorrectedVelocityTests(unittest.TestCase):
                     mission.corrected_velocity(route, error, gain, limit)
 
 
+class WorldVelocityCommandTests(unittest.TestCase):
+    def test_sends_corrected_map_velocity_in_estimator_axes(self):
+        cf = SimpleNamespace(commander=MagicMock())
+        request = mission.corrected_velocity((0.2, 0.0), (0.0, 0.1), 0.5, 0.3)
+
+        mission.send_map_velocity(cf, request, 0.03)
+
+        cf.commander.send_velocity_world_setpoint.assert_called_once()
+        vx, vy, vz, yawrate = cf.commander.send_velocity_world_setpoint.call_args.args
+        self.assertAlmostEqual(vx, 0.2)
+        self.assertAlmostEqual(vy, -0.05)
+        self.assertAlmostEqual(vz, 0.03)
+        self.assertEqual(yawrate, 0.0)
+        cf.commander.send_stop_setpoint.assert_not_called()
+        cf.commander.send_hover_setpoint.assert_not_called()
+
+    def test_invalid_request_never_calls_commander(self):
+        for velocity, vertical_velocity in [
+            ((float("nan"), 0.0), 0.0),
+            ((0.1, 0.0), float("inf")),
+            ((0.1,), 0.0),
+            ((True, 0.0), 0.0),
+            ((mission.SPEED + 0.01, 0.0), 0.0),
+            ((0.0, 0.0), mission.SPEED + 0.01),
+        ]:
+            with self.subTest(velocity=velocity, vertical_velocity=vertical_velocity):
+                cf = SimpleNamespace(commander=MagicMock())
+                with self.assertRaises(ValueError):
+                    mission.send_map_velocity(cf, velocity, vertical_velocity)
+                cf.commander.send_velocity_world_setpoint.assert_not_called()
+
+
+class MeasuredSegmentFollowerTests(unittest.TestCase):
+    def test_fresh_off_route_pose_sends_corrective_velocity(self):
+        cf = SimpleNamespace(commander=MagicMock())
+        samples = iter([
+            (100, 0.0, (0.7, 1.2, 0.3)),
+            (200, 0.1, (0.8, 1.1, 0.3)),
+            (300, 0.2, (1.0, 1.0, 0.3)),
+            (400, 0.3, (1.0, 1.0, 0.3)),
+            (500, 0.4, (1.0, 1.0, 0.3)),
+            (600, 0.5, (1.0, 1.0, 0.3)),
+            (700, 0.6, (1.0, 1.0, 0.3)),
+            (800, 0.7, (1.0, 1.0, 0.3)),
+        ])
+        latest = [None]
+        clock = [0.0]
+
+        def read_sample():
+            try:
+                latest[0] = next(samples)
+            except StopIteration:
+                pass
+            return latest[0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        mission.follow_segment(
+            cf, ((0.5, 1.0), (1.0, 1.0)), [], read_sample,
+            clock=lambda: clock[0], pause=sleep,
+        )
+        sent = [call.args for call in cf.commander.send_velocity_world_setpoint.call_args_list]
+        self.assertTrue(any(vx > 0 and vy > 0 for vx, vy, _, _ in sent))
+        self.assertTrue(all(math.hypot(vx, vy) <= mission.SPEED + 1e-12 for vx, vy, _, _ in sent))
+
+    def test_unsafe_or_stale_pose_prevents_travel(self):
+        for sample in [
+            (1, 0.0, (0.7, 0.01, 0.3)),
+            (1, -1.0, (0.7, 1.0, 0.3)),
+        ]:
+            with self.subTest(sample=sample):
+                cf = SimpleNamespace(commander=MagicMock())
+                with self.assertRaises(RuntimeError):
+                    mission.follow_segment(
+                        cf, ((0.5, 1.0), (1.0, 1.0)), [],
+                        lambda: sample, clock=lambda: 0.0, pause=lambda _: None,
+                    )
+                cf.commander.send_velocity_world_setpoint.assert_not_called()
+
+    def test_route_segment_crossing_a_wall_is_rejected_before_commands(self):
+        cf = SimpleNamespace(commander=MagicMock())
+        obstacle = [(0.7, 0.9, 0.8, 1.1)]
+        clock = [0.0]
+        with self.assertRaisesRegex(RuntimeError, "route segment lacks mapped clearance"):
+            mission.follow_segment(
+                cf, ((0.5, 1.0), (1.0, 1.0)), obstacle,
+                lambda: (100, 0.0, (0.5, 1.0, 0.3)),
+                clock=lambda: clock[0],
+                pause=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            )
+        cf.commander.send_velocity_world_setpoint.assert_not_called()
+
+    def test_out_of_order_second_pose_never_starts_travel(self):
+        cf = SimpleNamespace(commander=MagicMock())
+        samples = iter([(200, 0.0, (0.7, 1.0, 0.3)),
+                        (100, 0.1, (0.8, 1.0, 0.3))])
+        clock = [0.0]
+        with self.assertRaisesRegex(RuntimeError, "out of order"):
+            mission.follow_segment(
+                cf, ((0.5, 1.0), (1.0, 1.0)), [], lambda: next(samples),
+                clock=lambda: clock[0], pause=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            )
+        cf.commander.send_velocity_world_setpoint.assert_not_called()
+
+    def test_target_pause_keeps_sending_feedback_until_duration_finishes(self):
+        cf = SimpleNamespace(commander=MagicMock())
+        clock = [0.0]
+
+        def read_sample():
+            return (round(clock[0] * 1000), clock[0], (1.0, 1.0, 0.3))
+
+        mission.follow_segment(
+            cf, ((1.0, 1.0), (1.0, 1.0)), [], read_sample,
+            clock=lambda: clock[0],
+            pause=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            minimum_duration=0.5,
+        )
+        self.assertGreaterEqual(clock[0], 0.5)
+        self.assertGreaterEqual(cf.commander.send_velocity_world_setpoint.call_count, 4)
+
+
 class VelocityComparisonTests(unittest.TestCase):
     def test_matching_velocities_have_no_error(self):
         self.assertEqual(mission.velocity_error((0.2, -0.1), (0.2, -0.1)), (0.0, 0.0))
@@ -677,6 +799,7 @@ class MeasuredVelocityTests(unittest.TestCase):
             param=SimpleNamespace(get_value=lambda name: "1"),
             log=MagicMock(),
             platform=MagicMock(),
+            commander=MagicMock(),
         )
         connection = MagicMock()
         connection.__enter__.return_value = SimpleNamespace(cf=cf)
@@ -745,13 +868,59 @@ class MeasuredVelocityTests(unittest.TestCase):
         )
         position_log.stop.assert_called_once()
 
+    def test_clearance_fault_releases_velocity_priority_for_landing(self):
+        position_log = MagicMock()
+        cf = SimpleNamespace(
+            param=SimpleNamespace(get_value=lambda name: "1"),
+            log=MagicMock(), platform=MagicMock(), commander=MagicMock(),
+        )
+        connection = MagicMock()
+        connection.__enter__.return_value = SimpleNamespace(cf=cf)
+        commander = MagicMock()
+        commander.CONTROLLER_PID = "pid"
+
+        def fake_module(name, **members):
+            module = ModuleType(name)
+            module.__dict__.update(members)
+            return module
+
+        crtp = fake_module("cflib.crtp", init_drivers=MagicMock())
+        modules = {
+            "cflib": fake_module("cflib", crtp=crtp),
+            "cflib.crtp": crtp,
+            "cflib.crazyflie": fake_module("cflib.crazyflie", Crazyflie=MagicMock(return_value=cf)),
+            "cflib.crazyflie.syncCrazyflie": fake_module(
+                "cflib.crazyflie.syncCrazyflie", SyncCrazyflie=MagicMock(return_value=connection)
+            ),
+            "cflib.crazyflie.log": fake_module(
+                "cflib.crazyflie.log", LogConfig=MagicMock(return_value=position_log)
+            ),
+            "cflib.positioning": fake_module("cflib.positioning"),
+            "cflib.positioning.position_hl_commander": fake_module(
+                "cflib.positioning.position_hl_commander", PositionHlCommander=commander
+            ),
+            "cflib.utils": fake_module("cflib.utils"),
+            "cflib.utils.reset_estimator": fake_module(
+                "cflib.utils.reset_estimator", reset_estimator=MagicMock()
+            ),
+        }
+        with patch.dict(sys.modules, modules), patch.object(mission.time, "sleep"):
+            with patch.object(mission, "follow_segment", side_effect=RuntimeError("clearance")):
+                with self.assertRaisesRegex(RuntimeError, "clearance"):
+                    mission.fly([((1.2, 1.0), [(1.2, 1.0)])], [])
+
+        cf.commander.send_notify_setpoint_stop.assert_called_once()
+        cf.commander.send_stop_setpoint.assert_not_called()
+        commander.return_value.__exit__.assert_called_once()
+        position_log.stop.assert_called_once()
+
     def test_flight_position_updates_use_the_active_segment(self):
         callbacks = []
         position_log = MagicMock()
         position_log.data_received_cb.add_callback.side_effect = callbacks.append
         cf = SimpleNamespace(
             param=SimpleNamespace(get_value=lambda name: "1"),
-            log=MagicMock(), platform=MagicMock(),
+            log=MagicMock(), platform=MagicMock(), commander=MagicMock(),
         )
         connection = MagicMock()
         connection.__enter__.return_value = SimpleNamespace(cf=cf)
@@ -801,8 +970,9 @@ class MeasuredVelocityTests(unittest.TestCase):
             emit(1300, 1.1, 1.0)
 
         commander.return_value.__enter__.side_effect = lambda: (emit(1000, 1.0, 1.0), pc)[1]
-        route_updates = iter((first_leg, return_leg))
-        pc.go_to.side_effect = lambda *args: next(route_updates)(*args)
+        route_updates = iter((first_leg, lambda: emit(1200, 1.2, 1.0), return_leg))
+        def mocked_follow(*args, **kwargs):
+            next(route_updates)()
         def after_landing(prompt):
             emit(1400, 1.0, 1.0)
             emit(2000, 1.0, 1.0)  # Gap exceeds MAX_VELOCITY_GAP_MS.
@@ -810,10 +980,10 @@ class MeasuredVelocityTests(unittest.TestCase):
         output = io.StringIO()
         with (
             patch.dict(sys.modules, modules),
-            patch.object(mission.time, "sleep", side_effect=lambda seconds: emit(1200, 1.2, 1.0)
-                         if seconds == mission.HOVER_S else None),
+            patch.object(mission.time, "sleep"),
             patch("builtins.input", side_effect=after_landing),
             patch.object(mission, "segment_position_error", wraps=mission.segment_position_error) as error,
+            patch.object(mission, "follow_segment", side_effect=mocked_follow) as follower,
             redirect_stdout(output),
         ):
             mission.fly([
@@ -829,7 +999,13 @@ class MeasuredVelocityTests(unittest.TestCase):
             ((1.0, 1.0), (1.0, 1.0)),
         ])
         self.assertIn("route error:", output.getvalue())
-        self.assertEqual(pc.go_to.call_count, 2)
+        self.assertEqual(follower.call_count, 3)
+        self.assertEqual([call.args[1] for call in follower.call_args_list], [
+            ((1.0, 1.0), (1.2, 1.0)), ((1.2, 1.0), (1.2, 1.0)),
+            ((1.2, 1.0), (1.0, 1.0)),
+        ])
+        pc.go_to.assert_not_called()
+        cf.commander.send_notify_setpoint_stop.assert_called_once()
         position_log.stop.assert_called_once()
 
 

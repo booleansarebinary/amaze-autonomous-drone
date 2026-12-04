@@ -1,4 +1,4 @@
-"""Fly to each target with A*, hover 3 seconds, move on, then return home.
+"""Fly to each target with A*, hover 4 seconds, move on, then return home.
 
 All positions are in meters, measured from where the drone takes off *HOME.
 Place the drone facing +x; +y is to its RIGHT. (The Crazyflie itself uses
@@ -24,10 +24,20 @@ CELL = 0.1
 CLEARANCE = 0.15
 HEIGHT = 0.3
 SPEED = 0.3
-HOVER_S = 3.0
+HOVER_S = 4.0
 URI = "radio://0/80/2M/E7E7E7E7E7"
 POSITION_LOG_PERIOD_MS = 100  # Existing position-log request; actual timing is unverified.
 MAX_VELOCITY_GAP_MS = 5 * POSITION_LOG_PERIOD_MS  # Provisional gap limit.
+# Follower timing is in seconds; these values need measurement on the drone.
+FOLLOW_PERIOD_S = POSITION_LOG_PERIOD_MS / 1000
+MAX_POSE_AGE_S = MAX_VELOCITY_GAP_MS / 1000
+SEGMENT_TIMEOUT_S = 15.0  # Provisional; no physical timing evidence yet.
+# Arrival needs a small position error (meters), low speed (m/s), and time (s).
+WAYPOINT_TOLERANCE_M = 0.05
+ALTITUDE_TOLERANCE_M = 0.05
+ARRIVAL_SPEED_M_S = 0.05
+SETTLING_TIME_S = 0.3
+FOLLOW_GAIN = 1.0  # Per second: position error in meters becomes speed in m/s.
 
 
 def _finite_number(value):
@@ -274,6 +284,140 @@ def corrected_velocity(route_velocity, position_error, gain, max_speed):
     return vx, vy
 
 
+def send_map_velocity(crazyflie, velocity, vertical_velocity):
+    """Send one map-frame velocity request through the low-level commander.
+
+    This is one setpoint, not a hold, takeoff, landing, or complete follower.
+    Only a single validated command loop may call it during flight.
+    """
+    # Read the two horizontal components in the script's map axes, plus an
+    # explicit vertical request. Missing or invalid values must not reach the
+    # radio command boundary.
+    try:
+        map_vx, map_vy = velocity
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Velocity must be an x/y pair") from exc
+    if not all(_finite_number(value) for value in (map_vx, map_vy, vertical_velocity)):
+        raise ValueError("Velocity components must be finite numbers")
+    if not _finite_number(SPEED) or SPEED <= 0:
+        raise ValueError("SPEED must be a positive finite number")
+    if math.hypot(map_vx, map_vy) > SPEED or abs(vertical_velocity) > SPEED:
+        raise ValueError("Velocity exceeds configured SPEED")
+
+    # Existing fly() coordinates use map +y to the right and estimator +y to
+    # the left. Flip y exactly once when sending a world-frame setpoint.
+    # This assumes the map axes are aligned with estimator world axes; that
+    # assumption still needs a physical frame check before live use.
+    crazyflie.commander.send_velocity_world_setpoint(
+        map_vx, -map_vy, vertical_velocity, 0.0
+    )
+
+
+def segment_has_clearance(start, end, obstacles):
+    """Check the whole finite movement line, not only its endpoints."""
+    if not all(_finite_number(value) for point in (start, end) for value in point):
+        return False
+    if not boundary_checker(*start) or not boundary_checker(*end):
+        return False
+    # A line inside the rectangular flight bounds stays inside those bounds.
+    # Expand each obstacle by CLEARANCE, then intersect the finite movement
+    # line with that rectangle. Square corners are deliberately conservative.
+    for left, bottom, right, top in obstacles:
+        # entry/exit mark where the line enters and leaves the expanded box.
+        # If their ranges overlap, some part of the movement touches the box.
+        entry, exit = 0.0, 1.0
+        for origin, delta, low, high in (
+            (start[0], end[0] - start[0], left - CLEARANCE, right + CLEARANCE),
+            (start[1], end[1] - start[1], bottom - CLEARANCE, top + CLEARANCE),
+        ):
+            if delta == 0:
+                if not low <= origin <= high:
+                    entry, exit = 1.0, 0.0
+                    break
+            else:
+                first, last = (low - origin) / delta, (high - origin) / delta
+                entry = max(entry, min(first, last))
+                exit = min(exit, max(first, last))
+        if entry <= exit:
+            return False
+    return True
+
+
+def follow_segment(crazyflie, active_segment, obstacles, read_sample,
+                   clock=time.monotonic, pause=time.sleep, minimum_duration=0.0):
+    """Send updated travel/hold requests from fresh measured poses.
+
+    read_sample returns device time, host receipt time, and map x/y/z in
+    meters. minimum_duration keeps feedback active during a target pause.
+    Returning means measured settling was observed, not physical proof of
+    arrival. The caller handles a raised travel fault and landing handoff.
+    """
+    if not _finite_number(minimum_duration) or minimum_duration < 0:
+        raise ValueError("minimum_duration must be nonnegative seconds")
+    start, target = active_segment
+    if not segment_has_clearance(start, target, obstacles):
+        raise RuntimeError("Active route segment lacks mapped clearance")
+    started = clock()
+    previous = None
+    settling_since = None
+    while clock() - started <= SEGMENT_TIMEOUT_S:
+        sample = read_sample()  # (device milliseconds, host receipt time, x/y/z)
+        if sample is None:
+            if clock() - started > MAX_POSE_AGE_S:
+                raise RuntimeError("No fresh measured position")
+            pause(FOLLOW_PERIOD_S)
+            continue
+        timestamp, received_at, position = sample
+        if (not _finite_number(received_at) or received_at > clock()
+                or clock() - received_at > MAX_POSE_AGE_S):
+            raise RuntimeError("Measured position is stale or invalid")
+        if previous is not None and timestamp == previous[0]:
+            pause(FOLLOW_PERIOD_S)  # Reusing a packet cannot establish arrival.
+            continue
+        try:
+            x, y, z = position
+            if not all(_finite_number(value) for value in position):
+                raise ValueError("Invalid measured position")
+            velocity = measured_velocity(previous, (timestamp, position), MAX_VELOCITY_GAP_MS)
+            if previous is not None and velocity is None:
+                raise ValueError("Position packets are out of order or too far apart")
+            route = waypoint_velocity((x, y), active_segment, obstacles, FOLLOW_GAIN, SPEED)
+            error = segment_position_error((x, y), active_segment)
+            request = corrected_velocity(route, error, FOLLOW_GAIN, SPEED)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Cannot continue travel: {exc}") from exc
+        if abs(z - HEIGHT) > ALTITUDE_TOLERANCE_M:
+            raise RuntimeError("Measured altitude is outside travel tolerance")
+        if velocity is None:
+            # Two coherent samples are needed before making a travel request.
+            previous = (timestamp, position)
+            pause(FOLLOW_PERIOD_S)
+            continue
+        # Check the next short requested movement before sending it. This
+        # horizon does not yet include a measured braking-distance allowance.
+        proposed = (x + request[0] * FOLLOW_PERIOD_S,
+                    y + request[1] * FOLLOW_PERIOD_S)
+        if not segment_has_clearance((x, y), proposed, obstacles):
+            raise RuntimeError("Proposed movement lacks mapped clearance")
+        distance = math.hypot(target[0] - x, target[1] - y)
+        speed = math.hypot(velocity[0], velocity[1])
+        # Each fresh packet must show the drone near the target and slow;
+        # leaving either limit restarts the continuous settling interval.
+        if distance <= WAYPOINT_TOLERANCE_M and speed <= ARRIVAL_SPEED_M_S:
+            if settling_since is None:
+                settling_since = clock()
+            if (clock() - settling_since >= SETTLING_TIME_S
+                    and clock() - started >= minimum_duration):
+                send_map_velocity(crazyflie, (0.0, 0.0), 0.0)
+                return
+        else:
+            settling_since = None
+        send_map_velocity(crazyflie, request, 0.0)
+        previous = (timestamp, position)
+        pause(FOLLOW_PERIOD_S)
+    raise RuntimeError("Measured waypoint arrival timed out")
+
+
 def velocity_error(measured_velocity, requested_velocity):
     """Return requested minus measured map-frame x/y velocity in m/s.
 
@@ -370,14 +514,16 @@ def fly(legs, obstacles):
         reset_estimator(scf)  # makes the current spot (0, 0); waits until it settles
 
         last_position_sample = None
+        latest_position_sample = None
         # The route starts at the configured HOME. Until a waypoint is active,
         # compare measured positions with that one point (a zero-length leg).
         # HOME is still an assumption here, not a verified measured origin.
         active_segment = (HOME, HOME)
 
-        """I will have no idea how this works tommorrow, only god can answer ur questions sorry"""
-        def current_position_received(timestamp, data, log_config): # Library should automatically pass parameters...
-            nonlocal last_position_sample
+        # The logging library calls this when a position packet arrives.
+        # It records accepted evidence; the main loop alone sends movement.
+        def current_position_received(timestamp, data, log_config):
+            nonlocal last_position_sample, latest_position_sample
             # Extracts x, y, and z from the passed packet
             # Prints the x, y, and z
             x = HOME[0] + data["stateEstimate.x"]
@@ -416,11 +562,10 @@ def fly(legs, obstacles):
                     vx, vy, vz = velocity
                     print(f"velocity: x={vx:.3f}, y={vy:.3f}, z={vz:.3f} m/s")
 
-            # Compare every accepted position packet with the route piece that
-            # was active when this callback ran. This continues while go_to()
-            # blocks, during waypoint pauses, and after the last route leg.
-            # It reports error only; it does not change or stop flight.
+            # Report error for the active route piece. The command loop reads
+            # the accepted sample below and decides whether to correct travel.
             if accepted_position:
+                latest_position_sample = (timestamp, time.monotonic(), (x, y, z))
                 try:
                     error_x, error_y = segment_position_error((x, y), active_segment)
                 except ValueError as exc:
@@ -460,21 +605,36 @@ def fly(legs, obstacles):
                 default_height=HEIGHT,
                 default_velocity=SPEED,
                 controller=PositionHlCommander.CONTROLLER_PID,
-            ) as pc:
-                previous_waypoint = HOME
-                for i, (stop, waypoints) in enumerate(legs):
-                    for x, y in waypoints:
-                        # Set the active leg before the blocking movement call
-                        # so incoming position packets use the correct route.
-                        active_segment = (previous_waypoint, (x, y))
-                        pc.go_to(x - HOME[0], HOME[1] - y)  # our +y is right; Crazyflie's +y is left
-                        previous_waypoint = (x, y)
-                        # While waiting at this waypoint, compare with its point.
-                        active_segment = (previous_waypoint, previous_waypoint)
-                    if i < len(legs) - 1:
-                        print(f"Hovering at {stop} for {HOVER_S:g} s")
-                        time.sleep(HOVER_S)
-                print("Home, landing")
+            ):
+                try:
+                    previous_waypoint = HOME
+                    for i, (stop, waypoints) in enumerate(legs):
+                        for x, y in waypoints:
+                            # The command loop owns movement and recomputes the
+                            # request from each accepted measured position.
+                            active_segment = (previous_waypoint, (x, y))
+                            follow_segment(
+                                scf.cf, active_segment, obstacles,
+                                lambda: latest_position_sample,
+                            )
+                            previous_waypoint = (x, y)
+                            active_segment = (previous_waypoint, previous_waypoint)
+                        if i < len(legs) - 1:
+                            print(f"Hovering at {stop} for {HOVER_S:g} s")
+                            # Keep correcting toward this target for the
+                            # configured pause; a plain sleep would not hold.
+                            active_segment = (previous_waypoint, previous_waypoint)
+                            follow_segment(
+                                scf.cf, active_segment, obstacles,
+                                lambda: latest_position_sample,
+                                minimum_duration=HOVER_S,
+                            )
+                    print("Home, landing")
+                finally:
+                    # Low-level velocity setpoints preempt high-level control.
+                    # Release that priority before the context requests a
+                    # controlled high-level landing. This is not motor-stop.
+                    scf.cf.commander.send_notify_setpoint_stop()
             input("Telemetry is running. Move the drone manually, then press Enter...\n")
         finally:
             position_log.stop()
