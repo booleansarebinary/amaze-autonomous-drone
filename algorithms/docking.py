@@ -61,11 +61,11 @@ def score_guesses(
     if (len(guess_angles) != len(guess_distances)):
             raise ValueError("Angles list length does not match distances list length.")
     results = []
-    for i in range(1, len(guess_angles)):
+    for i in range(0, len(guess_angles)):
         guess_angle = guess_angles[i]
         guess_distance = guess_distances[i]
         results.append(
-            RoundResult(
+            score_guess(
                 target_angle=target_angle,
                 target_distance=target_distance,
                 guess_angle=guess_angle,
@@ -137,14 +137,16 @@ def dock(angles: list[float], distances: list[float]) -> None:
                     mc.turn_right(-angles[i])
 
                 time.sleep(0.2)
+                
                 mc.forward(distances[i], velocity=SPEED)
             time.sleep(1)
             with MotionCommander(scf, default_height=HEIGHT) as mc:
+                mc.back(distances[i], velocity=SPEED)
+
+                time.sleep(0.2)
+                
                 if angles[i] > 0:
                     mc.turn_right(angles[i])
                 elif angles[i] < 0:
                     mc.turn_left(-angles[i])
-
-                time.sleep(0.2)
-                mc.back(distances[i], velocity=SPEED)
             time.sleep(0.5)
