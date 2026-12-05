@@ -28,6 +28,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Open MCT</title>
     <script src="dist/openmct.js"></script>
+    <script src="custom/crazyflie-telemetry-plugin.js"></script>
     <link
       rel="icon"
       type="image/png"
@@ -236,6 +237,7 @@
       openmct.install(openmct.plugins.BarChart());
       openmct.install(openmct.plugins.ScatterPlot());
       openmct.install(openmct.plugins.EventTimestripPlugin(timeLinePlugin.extendedLinesBus));
+      openmct.install(CrazyflieTelemetryPlugin());
       document.addEventListener('DOMContentLoaded', function () {
         openmct.start();
       });

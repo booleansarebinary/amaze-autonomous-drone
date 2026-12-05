@@ -48,6 +48,10 @@ export default merge(common, {
       directory: fileURLToPath(new URL('../e2e/test-data', import.meta.url)),
       publicPath: '/test-data',
       watch: false
+    }, {
+      directory: fileURLToPath(new URL('../custom', import.meta.url)),
+      publicPath: '/custom',
+      watch: false
     }]
   }
 });
