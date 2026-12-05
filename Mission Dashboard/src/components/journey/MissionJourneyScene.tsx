@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   type MutableRefObject,
+  type RefObject,
 } from "react"
 import * as THREE from "three"
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js"
@@ -31,7 +32,7 @@ type SceneProps = {
   reducedMotion: boolean
   cameraOrbit: MutableRefObject<{ azimuth: number; elevation: number }>
   zoom: number
-  onSelect: (index: number) => void
+  waypointLabels: RefObject<HTMLDivElement | null>
   onArrival: () => void
 }
 
@@ -799,15 +800,39 @@ function JourneyShips({
   )
 }
 
-function JourneyRoute({
-  arrived,
-  selectedIndex,
-  onSelect,
-}: {
-  arrived: boolean
-  selectedIndex: number
-  onSelect: (index: number) => void
-}) {
+function PositionWaypointLabels({ waypointLabels }: Pick<SceneProps, "waypointLabels">) {
+  const positions = useMemo(() => journeyMissions.map(({ progress }) => routePoint(progress)), [])
+  const projected = useMemo(() => new THREE.Vector3(), [])
+
+  useFrame(({ camera }) => {
+    const overlay = waypointLabels.current
+    if (!overlay) return
+    const width = overlay.clientWidth
+    const height = overlay.clientHeight
+    camera.updateMatrixWorld()
+    positions.forEach((position, index) => {
+      const label = overlay.children[index] as HTMLButtonElement
+      projected.copy(position).project(camera)
+      const x = ((projected.x + 1) * width) / 2
+      const markerY = ((1 - projected.y) * height) / 2
+      // Put labels below their markers when the header leaves no room above.
+      const y = markerY >= 148 ? markerY - 34 : Math.max(114, markerY + 34)
+      const fits =
+        Math.abs(projected.z) <= 1 &&
+        x >= 105 && x <= width - 105 &&
+        markerY >= 0 && y <= height - 110
+      const visibility = fits ? "visible" : "hidden"
+      if (label.style.visibility !== visibility) label.style.visibility = visibility
+      if (fits) {
+        label.style.setProperty("--waypoint-x", `${Math.round(x)}px`)
+        label.style.setProperty("--waypoint-y", `${Math.round(y)}px`)
+      }
+    })
+  })
+  return null
+}
+
+function JourneyRoute({ selectedIndex }: { selectedIndex: number }) {
   const points = useMemo(
     () => Array.from({ length: 721 }, (_, index) => routePoint(index / 720)),
     [],
@@ -848,8 +873,6 @@ function JourneyRoute({
               ? "completed"
               : "upcoming"
         const position = routePoint(mission.progress)
-        const revealed =
-          index < selectedIndex || (index === selectedIndex && arrived)
         return (
           <group key={mission.id} position={position}>
             <mesh>
@@ -892,29 +915,6 @@ function JourneyRoute({
               distance={5}
               intensity={state === "current" ? 14 : 4}
             />
-            <Html
-              center
-              className="journey-node-html"
-              distanceFactor={10}
-              position={[0, 0.85, 0]}
-              sprite
-              transform
-            >
-              <button
-                aria-label={
-                  revealed
-                    ? `Select mission ${mission.order}: ${mission.title}. ${state}`
-                    : `Select waypoint ${mission.order}. ${state}`
-                }
-                className={`journey-node-label ${state}`}
-                onClick={() => onSelect(index)}
-                type="button"
-              >
-                <span>WAYPOINT {mission.code}</span>
-                <b>{revealed ? mission.title : "Identity classified"}</b>
-                <i>{state}</i>
-              </button>
-            </Html>
           </group>
         )
       })}
@@ -1130,11 +1130,7 @@ function SceneContent(props: SceneProps) {
         active={props.selectedIndex === 3}
         reducedMotion={props.reducedMotion}
       />
-      <JourneyRoute
-        arrived={props.arrived}
-        onSelect={props.onSelect}
-        selectedIndex={props.selectedIndex}
-      />
+      <JourneyRoute selectedIndex={props.selectedIndex} />
       <JourneyShips
         arrived={props.arrived}
         flight={flight}
@@ -1154,6 +1150,7 @@ function SceneContent(props: SceneProps) {
         selectedIndex={props.selectedIndex}
         zoom={props.zoom}
       />
+      <PositionWaypointLabels waypointLabels={props.waypointLabels} />
     </>
   )
 }

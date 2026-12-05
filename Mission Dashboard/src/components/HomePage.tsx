@@ -18,6 +18,7 @@ export default function HomePage({ onStart }: { onStart: () => void }) {
   const [reducedMotion, setReducedMotion] = useState(false)
   const [zoom, setZoom] = useState(1)
   const cameraOrbit = useRef({ azimuth: 0, elevation: 0 })
+  const waypointLabels = useRef<HTMLDivElement>(null)
   const pointers = useRef(new Map<number, { x: number y: number }>())
   const pinchDistance = useRef(0)
   const selected = selectedIndex >= 0 ? journeyMissions[selectedIndex] : null
@@ -142,11 +143,32 @@ export default function HomePage({ onStart }: { onStart: () => void }) {
           arrived={arrived}
           cameraOrbit={cameraOrbit}
           onArrival={() => setArrived(true)}
-          onSelect={select}
           reducedMotion={reducedMotion}
           selectedIndex={selectedIndex}
+          waypointLabels={waypointLabels}
           zoom={zoom}
         />
+        <div className="journey-waypoint-labels" ref={waypointLabels}>
+          {journeyMissions.map((mission, index) => {
+            const state = index === selectedIndex ? "current" : index < selectedIndex ? "completed" : "upcoming"
+            const revealed = index < selectedIndex || (index === selectedIndex && arrived)
+            return (
+              <button
+                aria-label={revealed
+                  ? `Select mission ${mission.order}: ${mission.title}. ${state}`
+                  : `Select waypoint ${mission.order}. ${state}`}
+                className={`journey-node-label ${state}`}
+                key={mission.id}
+                onClick={() => select(index)}
+                type="button"
+              >
+                <span>WAYPOINT {mission.code}</span>
+                <b>{revealed ? mission.title : "Identity classified"}</b>
+                <i>{state}</i>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       <header className="journey-header">

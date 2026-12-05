@@ -373,7 +373,13 @@ function MiniMap({ t }: { t: Telemetry }) {
   const disabled = t.gps.fix === "none"
   const points = t.mission.route.map(({ x, y }) => [x * 248, y * 88])
   const reached = t.mission.waypointsReached
-  const current = points[Math.min(reached, points.length - 1)]
+  const returnFraction = (t.mission.returnProgress ?? 0) / 100
+  const routeIndex = Math.min(reached, points.length - 1) * (1 - returnFraction)
+  const previous = points[Math.floor(routeIndex)]
+  const next = points[Math.ceil(routeIndex)]
+  const current = previous && next && previous.map((coordinate, axis) =>
+    coordinate + (next[axis] - coordinate) * (routeIndex % 1),
+  )
   const path = points
     .map(
       ([x, y], index) => `${index ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`,
@@ -652,15 +658,41 @@ function MissionPanel({
   t,
   detailsOpen,
   onRetry,
+  returnPaused,
 }: {
   t: Telemetry
   detailsOpen: boolean
   onRetry: () => void
+  returnPaused: boolean
 }) {
   const m = t.mission
   const failed = m.status === "failed"
   const complete = m.status === "complete"
   const [mission, setMission] = useState(0)
+  const failureDetails = useRef<HTMLParagraphElement>(null)
+
+  useEffect(() => {
+    if (detailsOpen) failureDetails.current?.scrollIntoView({ block: "nearest" })
+  }, [detailsOpen])
+
+  if (m.returnProgress !== undefined) {
+    const landed = m.returnProgress === 100
+    return (
+      <GlassCard className="mission-card" title="Return home">
+        <div className="progress-label">
+          <span>{landed ? "Landed at home" : returnPaused ? "Return paused" : "Returning to launch point"}</span>
+          <strong>{Math.floor(m.returnProgress)}%</strong>
+        </div>
+        <div className="progress-track">
+          <i style={{ width: `${m.returnProgress}%` }} />
+        </div>
+        <div className="mission-footer">
+          <span>{formatDistance(t.gps.homeDistanceM)} to home</span>
+          <span>ETA <b>{formatClock(Math.ceil(m.etaSec ?? 0))}</b></span>
+        </div>
+      </GlassCard>
+    )
+  }
 
   return (
     <GlassCard
@@ -769,7 +801,7 @@ function MissionPanel({
               {m.waypointsTotal}
             </span>
           </div>
-          {detailsOpen && m.failureReason && <p>{m.failureReason}</p>}
+          {detailsOpen && m.failureReason && <p ref={failureDetails}>{m.failureReason}</p>}
           <div className="result-metrics">
             <span>
               DURATION <b>{formatClock(m.elapsedSec)}</b>
@@ -882,16 +914,19 @@ export default function App() {
   const [clock, setClock] = useState("")
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [dummyEnabled, setDummyEnabled] = useState(false)
+  const [controlMessage, setControlMessage] = useState("")
 
   const flying =
     view === "dashboard" && (control === "running" || control === "returning")
-  const { telemetry: t, sendCommand } = useTelemetry(
+  const { telemetry: t, sendCommand, simulated, returnHomeUnavailable } = useTelemetry(
     scenario,
     flying,
+    control === "returning",
     dummyEnabled,
   )
   const warning = deriveWarning(t)
-  const paused = !flying || t.mission.status === "complete"
+  const landedAtHome = simulated && t.mission.returnProgress === 100
+  const paused = !flying || landedAtHome || (t.mission.status === "complete" && control !== "returning")
 
   useEffect(() => {
     const update = () =>
@@ -922,27 +957,42 @@ export default function App() {
 
   const appStatus = useMemo(() => {
     if (control === "emergency") return "Emergency stop engaged"
-    if (control === "returning") return "Returning to home"
+    if (landedAtHome) return "Landed at home"
+    if (control === "returning") {
+      return simulated || t.flightMode === "RTH" ? "Returning to launch point" : "Return home requested"
+    }
     if (control === "paused") return "Flight paused"
     if (t.mission.status === "complete") return "Mission complete"
     if (t.mission.status === "failed") return "Mission failed"
     return "Mission running"
-  }, [control, t.mission.status])
+  }, [control, landedAtHome, simulated, t.flightMode, t.mission.status])
 
   function changeControl(next: FlightControlState) {
+    setControlMessage("")
+    if (next === "returning") {
+      if (returnHomeUnavailable) {
+        setControlMessage(returnHomeUnavailable)
+        return
+      }
+      if (!simulated && !sendCommand("returnHome")) {
+        setControlMessage("Return home requires a connected telemetry feed.")
+        return
+      }
+      setControl(next)
+      return
+    }
     setControl(next)
     sendCommand(
       next === "running"
         ? "start"
         : next === "paused"
           ? "pause"
-          : next === "returning"
-            ? "returnHome"
-            : "emergencyStop",
+          : "emergencyStop",
     )
   }
 
   function startScenario(next: Scenario) {
+    setControlMessage("")
     setScenario(next)
     setControl(next === "missionComplete" ? "paused" : "running")
   }
@@ -966,16 +1016,20 @@ export default function App() {
   return (
     <div className="app-shell" data-theme={theme}>
       <div aria-hidden="true" className="background-grid" />
-      <TopBar
-        clock={clock}
-        dummyEnabled={dummyEnabled}
-        onHome={() => setView("home")}
-        onToggleDummy={() => setDummyEnabled((enabled) => !enabled)}
-        scenario={scenario}
-        setScenario={startScenario}
-        t={t}
-      />
-      <div className="banner-stack">
+      <div className="dashboard-content">
+        <TopBar
+          clock={clock}
+          dummyEnabled={dummyEnabled}
+          onHome={() => setView("home")}
+          onToggleDummy={() => {
+            setControlMessage("")
+            if (control === "returning") setControl("paused")
+            setDummyEnabled((enabled) => !enabled)
+          }}
+          scenario={scenario}
+          setScenario={startScenario}
+          t={t}
+        />
         <WarningBanner
           dismissed={warning?.id === dismissedWarning}
           onDetails={() => setDetailsOpen(true)}
@@ -983,24 +1037,29 @@ export default function App() {
           onRetry={retryMission}
           warning={warning}
         />
+        <div className="dashboard-layout">
+          <aside aria-label="Flight telemetry" className="left-column">
+            <BatteryCard battery={t.battery} />
+            <PositionCard t={t} />
+            <MissionStats t={t} />
+          </aside>
+          <Hero paused={paused} t={t} />
+          <aside aria-label="Altitude and mission" className="right-column">
+            <AltitudeVisualizer altitude={t.altitude} />
+            <MissionPanel detailsOpen={detailsOpen} onRetry={retryMission} returnPaused={!flying} t={t} />
+          </aside>
+        </div>
       </div>
-      <aside aria-label="Flight telemetry" className="left-column">
-        <BatteryCard battery={t.battery} />
-        <PositionCard t={t} />
-        <MissionStats t={t} />
-      </aside>
-      <Hero paused={paused} t={t} />
-      <aside aria-label="Altitude and mission" className="right-column">
-        <AltitudeVisualizer altitude={t.altitude} />
-        <MissionPanel detailsOpen={detailsOpen} onRetry={retryMission} t={t} />
-      </aside>
-      <ControlDock control={control} setControl={changeControl} />
+      <div className="dashboard-footer">
+        {controlMessage && <p className="control-message" role="status">{controlMessage}</p>}
+        <ControlDock control={control} setControl={changeControl} />
+        <div className={`flight-state state-${control}`} aria-hidden="true">
+          {appStatus}
+        </div>
+      </div>
       <p aria-live="polite" className="sr-only">
         {appStatus}
       </p>
-      <div className={`flight-state state-${control}`} aria-hidden="true">
-        {appStatus}
-      </div>
     </div>
   )
 }

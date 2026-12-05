@@ -53,6 +53,8 @@ export type Telemetry = {
     maxAltitude: number
     batteryUsed: number
     failureReason?: string
+    /** Progress of an active or completed simulated return to launch, 0–100. */
+    returnProgress?: number
     /** Route in normalized map coordinates (0–1) */
     route: { x: number; y: number }[]
   }

@@ -108,13 +108,7 @@ export function mergeTelemetry(
 }
 
 // Local stand-in for the backend: drifts the scenario snapshot over time.
-function simulate(
-  base: Telemetry,
-  seconds: number,
-  flying: boolean,
-): Telemetry {
-  if (!flying) return base
-  const t = seconds
+function simulate(base: Telemetry, t: number): Telemetry {
   const drain = Math.min(base.battery.percent, t / 90)
   const percent = Math.max(0, base.battery.percent - drain)
   const voltage = base.battery.voltage - drain * 0.035
@@ -177,21 +171,48 @@ function simulate(
   })
 }
 
+function simulateReturn(start: Telemetry, elapsed: number): Telemetry {
+  const duration = Math.min(15, Math.max(3, start.gps.homeDistanceM / 18))
+  const progress = Math.min(1, elapsed / duration)
+  const remaining = 1 - progress
+  const landed = progress === 1
+  const altitude = start.altitude.value
+  return mergeTelemetry(start, {
+    timestamp: Date.now(),
+    flightMode: landed ? "LAND" : "RTH",
+    velocity: landed ? 0 : start.gps.homeDistanceM / duration,
+    attitude: { roll: 0, pitch: 0, yaw: (start.attitude.yaw + 180) % 360 },
+    altitude: { value: altitude === null ? null : altitude * Math.min(1, remaining * 4) },
+    gps: { homeDistanceM: start.gps.homeDistanceM * remaining },
+    mission: {
+      returnProgress: progress * 100,
+      etaSec: duration * remaining,
+      elapsedSec: start.mission.elapsedSec + Math.min(elapsed, duration),
+      distanceM: start.mission.distanceM + start.gps.homeDistanceM * progress,
+    },
+  })
+}
+
 export default function useTelemetry(
   scenario: Scenario,
   flying: boolean,
+  returning: boolean,
   useDummy = false,
 ) {
   const [telemetry, setTelemetry] = useState<Telemetry>(() =>
     scenarios[scenario](),
   )
   const socket = useRef<WebSocket | null>(null)
+  const [flightModeSource, setFlightModeSource] = useState<string>()
   const flyingRef = useRef(flying)
+  const returningRef = useRef(returning)
   const telemetryUrl = useDummy ? DUMMY_TELEMETRY_URL : TELEMETRY_URL
   flyingRef.current = flying
+  returningRef.current = returning
 
   // Live backend stream
   useEffect(() => {
+    setFlightModeSource(undefined)
     if (!telemetryUrl) return
     let active = true
     const ws = new WebSocket(telemetryUrl)
@@ -209,6 +230,7 @@ export default function useTelemetry(
       try {
         if (typeof event.data !== "string") return
         const patch = parseTelemetryFrame(event.data)
+        if (patch?.flightMode) setFlightModeSource(telemetryUrl)
         if (patch) setTelemetry((current) => mergeTelemetry(current, patch))
       } catch {
         // Ignore malformed frames
@@ -231,28 +253,56 @@ export default function useTelemetry(
   // Mock stream: flight time only advances while flying, so pausing holds values
   useEffect(() => {
     if (telemetryUrl) return
-    const base = scenarios[scenario]()
-    setTelemetry(base)
+    const initial = scenarios[scenario]()
+    let base = initial
+    let current = base
+    let returnStart: Telemetry | undefined
+    let returnElapsed = 0
+    setTelemetry(current)
     let elapsed = 0
     let last = Date.now()
     const interval = window.setInterval(() => {
       const now = Date.now()
-      if (flyingRef.current) elapsed += (now - last) / 1000
+      const step = (now - last) / 1000
       last = now
-      setTelemetry((current) =>
-        flyingRef.current || elapsed === 0
-          ? simulate(base, elapsed, elapsed > 0)
-          : current,
-      )
+      if (!flyingRef.current) return
+      if (returningRef.current) {
+        if (current.mission.returnProgress === 100) return
+        returnStart ??= current
+        returnElapsed += step
+        current = simulateReturn(returnStart, returnElapsed)
+      } else {
+        if (returnStart) {
+          base = mergeTelemetry(current, {
+            flightMode: initial.flightMode,
+            mission: { returnProgress: undefined, etaSec: returnStart.mission.etaSec },
+          })
+          returnStart = undefined
+          returnElapsed = 0
+          elapsed = 0
+        }
+        elapsed += step
+        current = simulate(base, elapsed)
+      }
+      setTelemetry(current)
     }, 120)
     return () => window.clearInterval(interval)
   }, [scenario, telemetryUrl])
 
   function sendCommand(command: FlightCommand) {
-    if (socket.current?.readyState === WebSocket.OPEN) {
-      socket.current.send(JSON.stringify({ command }))
-    }
+    if (socket.current?.readyState !== WebSocket.OPEN) return false
+    socket.current.send(JSON.stringify({ command }))
+    return true
   }
 
-  return { telemetry, sendCommand }
+  const simulated = !telemetryUrl
+  const returnHomeUnavailable = useDummy
+    ? "Return home is unavailable on the dummy feed."
+    : !simulated && flightModeSource !== telemetryUrl
+      ? "This telemetry feed does not provide return-home control."
+      : simulated && telemetry.gps.fix === "none"
+        ? "Return home is unavailable without a GPS fix."
+        : null
+
+  return { telemetry, sendCommand, simulated, returnHomeUnavailable }
 }

@@ -22,9 +22,7 @@ html,
 body,
 #root {
   width: 100%;
-  min-width: 1180px;
   height: 100%;
-  min-height: 720px;
   margin: 0;
   overflow: hidden;
 }
@@ -63,10 +61,13 @@ select:focus-visible {
   --shadow: color-mix(in srgb, var(--primary) 16%, transparent);
   --inset: color-mix(in srgb, var(--base) 74%, transparent);
   --grid-dot: color-mix(in srgb, var(--secondary) 18%, transparent);
+  --dashboard-gutter: clamp(12px, 1.75vw, 24px);
+  --dashboard-gap: clamp(10px, 1.15vw, 16px);
   position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
-  min-height: 720px;
   overflow: hidden;
   background: var(--page);
   color: var(--text);
@@ -114,30 +115,47 @@ select:focus-visible {
   -webkit-backdrop-filter: blur(24px) saturate(1.15);
 }
 
+.dashboard-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dashboard-gap);
+  overflow: auto;
+  scrollbar-gutter: stable both-edges;
+  padding: 16px var(--dashboard-gutter) 6px;
+}
+
+.dashboard-layout {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: clamp(215px, 20vw, 282px) minmax(0, 1fr) clamp(230px, 22vw, 320px);
+  grid-template-areas: "telemetry model mission";
+  gap: var(--dashboard-gap);
+}
+
 .topbar {
-  position: absolute;
-  top: 16px;
-  left: 24px;
-  right: 24px;
+  position: relative;
   z-index: 20;
-  height: 68px;
+  min-height: 68px;
   border-radius: 24px;
   display: flex;
+  flex: none;
   align-items: center;
-  padding: 0 16px 0 18px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px 8px 18px;
 }
 
 .identity {
   display: flex;
   align-items: center;
   gap: 11px;
-  min-width: 226px;
 }
 
 .drone-mark {
   display: grid;
   width: 38px;
   height: 38px;
+  flex: none;
   place-items: center;
   border-radius: 13px;
   color: var(--base);
@@ -165,7 +183,7 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 1;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -230,6 +248,7 @@ select:focus-visible {
   color: var(--text-secondary);
   font-size: 10px;
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .top-stat svg {
@@ -273,7 +292,7 @@ select:focus-visible {
 
 .top-actions {
   display: flex;
-  min-width: 485px;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
@@ -383,17 +402,12 @@ select:focus-visible {
   text-align: right;
 }
 
-.banner-stack {
-  position: absolute;
-  top: 94px;
-  left: 50%;
-  z-index: 30;
-  width: min(570px, 42vw);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
 .warning-banner {
+  position: relative;
+  z-index: 30;
+  width: min(570px, 100%);
+  flex: none;
+  align-self: center;
   display: flex;
   min-height: 58px;
   align-items: center;
@@ -403,7 +417,6 @@ select:focus-visible {
   border-radius: 18px;
   box-shadow: 0 18px 52px var(--shadow);
   backdrop-filter: blur(28px);
-  pointer-events: auto;
   animation: banner-in 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -454,15 +467,13 @@ select:focus-visible {
 }
 
 .warning-copy span {
-  overflow: hidden;
   color: color-mix(in srgb, currentColor 76%, transparent);
   font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .banner-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
 }
 
@@ -488,23 +499,19 @@ select:focus-visible {
 
 .left-column,
 .right-column {
-  position: absolute;
-  top: 102px;
-  bottom: 94px;
+  min-width: 0;
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--dashboard-gap);
 }
 
 .left-column {
-  left: 24px;
-  width: 282px;
+  grid-area: telemetry;
 }
 
 .right-column {
-  right: 24px;
-  width: 320px;
+  grid-area: mission;
 }
 
 .left-column > .glass-card,
@@ -812,13 +819,12 @@ select:focus-visible {
 }
 
 .hero {
-  position: absolute;
-  top: 49%;
-  left: 50%;
+  position: relative;
   z-index: 2;
-  width: min(670px, 49vw);
-  height: min(660px, 75vh);
-  transform: translate(-50%, -50%);
+  grid-area: model;
+  place-self: center;
+  width: min(100%, 670px);
+  height: clamp(300px, 64dvh, 660px);
 }
 
 .hero-glow {
@@ -1564,18 +1570,31 @@ select:focus-visible {
   font-weight: 700;
 }
 
-.control-dock {
-  position: absolute;
-  bottom: 17px;
-  left: 50%;
+.dashboard-footer {
+  position: relative;
   z-index: 25;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 6px var(--dashboard-gutter) clamp(8px, 1.8dvh, 17px);
+}
+
+.control-dock {
   display: flex;
-  height: 65px;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   padding: 7px;
   border-radius: 22px;
-  transform: translateX(-50%);
+}
+
+.control-message {
+  margin: 0;
+  color: var(--warning);
+  font-size: 12px;
+  text-align: center;
 }
 
 .dock-button {
@@ -1651,7 +1670,7 @@ select:focus-visible {
 
 .flight-state {
   position: absolute;
-  right: 24px;
+  right: var(--dashboard-gutter);
   bottom: 24px;
   z-index: 8;
   display: flex;
@@ -1702,7 +1721,7 @@ select:focus-visible {
 }
 
 @keyframes banner-out {
-  to { opacity: 0; transform: translateY(-22px) scale(0.97); }
+  to { opacity: 0; transform: translateY(-22px) scale(0.97); display: none; }
 }
 
 @keyframes battery-pulse {
@@ -1719,47 +1738,72 @@ select:focus-visible {
   to { transform: rotate(1turn); }
 }
 
-@media (max-width: 1280px), (max-height: 800px) {
-  .left-column {
-    left: 16px;
-    width: 264px;
-  }
-
-  .right-column {
-    right: 16px;
-    width: 298px;
-  }
-
+@media (max-height: 800px) {
   .topbar {
-    right: 16px;
-    left: 16px;
+    min-height: 56px;
   }
 
-  .hero {
-    width: 610px;
-    height: 590px;
+  .left-column > .glass-card,
+  .right-column > .glass-card {
+    padding: 12px;
   }
 
-  .left-column,
-  .right-column {
-    top: 96px;
-    bottom: 87px;
+  .battery-card,
+  .position-card,
+  .stats-card,
+  .mission-card {
+    min-height: auto;
   }
 
-  .battery-card {
-    min-height: 148px;
-  }
-
-  .position-card {
-    min-height: 211px;
+  .metric {
+    min-height: 40px;
   }
 
   .altitude-card {
-    height: 300px;
+    height: clamp(224px, 38dvh, 300px);
+  }
+}
+
+@media (max-width: 940px) {
+  .dashboard-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "model model" "telemetry mission";
   }
 
-  .mission-card {
-    min-height: 258px;
+  .hero {
+    height: clamp(250px, 55dvh, 480px);
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .top-statuses {
+    order: 1;
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 680px) {
+  .flight-state {
+    position: static;
+  }
+}
+
+@media (max-width: 560px) {
+  .dashboard-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "model" "telemetry" "mission";
+  }
+
+  .top-actions {
+    justify-content: flex-start;
+  }
+
+  .dock-button {
+    height: 42px;
+    padding-inline: 5px;
   }
 }
 
