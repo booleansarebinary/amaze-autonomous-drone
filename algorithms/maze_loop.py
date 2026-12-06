@@ -275,6 +275,11 @@ class MazeLoopController:
         axis, value = self.landmark
         direction = rot(yaw) @ BEAM_DIRS_BODY[self.front]
         along = float((pos - self.start) @ direction)   # odometry, + = past start
+        # Blocked ahead on the finishing leg: that is the end wall of the
+        # start straight. The drone turns before it gets as close as it took
+        # off (it took off near a wall), so neither test below can succeed.
+        if r[self.front] < self.turn_threshold and along >= -self.g.landmark_veto:
+            return True
         if axis == "odometry":
             return along >= 0.0
         # Range landmark (drift-free): closing on it the reading falls to the

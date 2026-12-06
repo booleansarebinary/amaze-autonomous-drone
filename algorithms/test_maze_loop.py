@@ -262,8 +262,25 @@ class LapTests(unittest.TestCase):
         c.path_length = 6.0
         c.travel = c._start_travel
         c.landmark = ("odometry", 0.0)
-        self.assertTrue(c._back_at_start({}, np.array([0.21, 0.03]), 0.0))
-        self.assertFalse(c._back_at_start({}, np.array([0.21, 0.60]), 0.0))
+        self.assertTrue(c._back_at_start(dict.fromkeys(ml.AXES, 2.0), np.array([0.21, 0.03]), 0.0))
+        self.assertFalse(c._back_at_start(dict.fromkeys(ml.AXES, 2.0), np.array([0.21, 0.60]), 0.0))
+
+    def test_blocked_at_start_on_finishing_leg_stops(self):
+        """As in flight: it took off near the wall behind it, came back
+        heading toward that wall, and turned 4 cm short of the takeoff point
+        (odometry) without the range ever reaching the takeoff reading."""
+        for landmark in (("odometry", 0.0), ("back", 0.25)):
+            with self.subTest(landmark=landmark[0]):
+                c = ml.MazeLoopController("right", sim.sim_gains(range_median=3))
+                c.step({"front": 2.0, "back": 2.0, "left": 2.0, "right": 0.3}, [0, 0], 0.05)
+                c._closed_at, c.path_length = 1.0, 6.0
+                c.travel = (c._start_travel + 2) % 4          # heading back
+                c.landmark = landmark
+                r = {"front": 1.0, "back": 1.0, "left": 0.3, "right": 1.0}
+                self.assertFalse(c._back_at_start(r, np.array([0.04, -0.03]), 0.0))
+                r["back"] = 0.30                               # wall ahead, inside turn distance
+                self.assertTrue(c._back_at_start(r, np.array([0.04, -0.03]), 0.0))
+                self.assertFalse(c._back_at_start(r, np.array([0.70, -0.03]), 0.0))  # too early
 
     def test_lap_flown_the_other_way_round_stops_at_start(self):
         """As in flight: it turns back at a tight spot and never recovers,
