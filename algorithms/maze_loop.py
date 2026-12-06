@@ -155,7 +155,8 @@ class MazeGains:
     lateral_tol: float = 0.40       # [m] max sideways offset from the takeoff line
     # Obstacles (needs a height estimate; step(z=None) disables climbing).
     climb: bool = True              # climb over corridor-blocking obstacles
-    climb_rate: float = 0.10        # [m/s] up and down
+    climb_rate: float = 0.20        # [m/s] up (was 0.10: slow to get over things)
+    descend_rate: float = 0.10      # [m/s] down
     max_climb: float = 0.15         # [m] most it climbs above its flight height
     max_altitude: float | None = None   # [m] absolute cap, e.g. maze wall height - margin
     climb_clear: float = 0.20       # [m] ahead counts as clear past turn distance + this
@@ -347,9 +348,15 @@ class MazeLoopController:
         if float(np.linalg.norm(pos - self.start)) > self.g.near_tol:
             return False
         # On the takeoff corridor itself, not a parallel one next to it.
+        # Measured from the line through takeoff or the one it flew before
+        # its first turn: after seeking a wall (or dodging an obstacle at
+        # takeoff) these differ, and the lap may come back along either.
+        # In flight it came back 0.03 m off the takeoff line but 0.55 m off
+        # the other, never stopped, and crashed on a second lap.
         axis_world = rot(yaw) @ BEAM_DIRS_BODY[AXES[self._start_travel]]
-        offset = pos - self._line_ref
-        if abs(float(axis_world[0] * offset[1] - axis_world[1] * offset[0])) > self.g.lateral_tol:
+        lateral = min(abs(float(axis_world[0] * (pos - ref)[1] - axis_world[1] * (pos - ref)[0]))
+                      for ref in (self.start, self._line_ref))
+        if lateral > self.g.lateral_tol:
             return False
         self._at_start_leg = True
         axis, value = self.landmark
@@ -547,13 +554,15 @@ class MazeLoopController:
                 self.state = self.FOLLOW
                 self._elevated = True
                 self._over_path = self.path_length
-            elif (self._z >= self._top_z() or self._up < self.g.climb_headroom
+            elif (self._z >= self._top_z() - 0.01 or self._up < self.g.climb_headroom
                   or not walls_ok):
                 # Too tall, no headroom, or reaching the top of the maze
                 # walls: come back down and treat it as a dead end.
                 self.state = self.DESCEND
             else:
-                self.vz = self.g.climb_rate
+                # Full rate, easing off near the cap so the lag in height
+                # does not carry it past (toward the wall tops).
+                self.vz = min(self.g.climb_rate, max(0.03, 2.0 * (self._top_z() - self._z)))
                 if wall_seen:
                     v = self._lateral(r) * BEAM_DIRS_BODY[self.wall]
 
@@ -562,7 +571,7 @@ class MazeLoopController:
                 self._no_climb_until = self.path_length + 0.5
                 self._turn(away=True, pos=pos)
             else:
-                self.vz = -self.g.climb_rate
+                self.vz = -self.g.descend_rate
 
         # Raised to clear an obstacle: hold it for pass_dist, then come down.
         # Still over the obstacle, the Flow deck holds height above its top.
@@ -570,7 +579,7 @@ class MazeLoopController:
             if self._z is None or self._z <= self._base_z + 0.02:
                 self._elevated = False
             elif self.path_length - self._over_path > self.g.pass_dist:
-                self.vz = -self.g.climb_rate
+                self.vz = -self.g.descend_rate
 
         v = v + self._panic_push(r)
         n = float(np.linalg.norm(v))
@@ -877,6 +886,43 @@ CUT_OVERHEAD = 0.15      # [m] cut motors if something is this close overhead
 CUT_CLIMB = 0.30         # [m] cut motors if this far above the target height
 
 
+class DropSoftener:
+    """Stops the drone dropping hard when the floor falls away beneath it.
+
+    The Flow deck holds height above whatever is below. Flying off the end
+    of an object, the down-range suddenly reads to the floor and the drone
+    drops the object's height at once (too fast near the ground, it nearly
+    crashed after the rocket). This raises the hover target by that jump
+    and lowers it again at `rate`. Coming back over the object (a flicker
+    at its edge) takes the raise back out, so edges cause no bobbing. It
+    never lowers the target below what the Flow deck would hold anyway.
+    """
+
+    def __init__(self, rate: float = 0.08, threshold: float = 0.06,
+                 max_jump: float = 0.50, ticks: int = 2):
+        self.rate, self.threshold = rate, threshold
+        self.max_jump, self.ticks = max_jump, ticks
+        self.offset = 0.0               # [m] current raise of the hover target
+        self._high = 0
+
+    def update(self, zrange, target: float, dt: float) -> float:
+        """zrange: raw down-range [m]; target: hover height without the raise.
+        Returns the change to apply to the hover target this tick."""
+        shift = 0.0
+        if zrange is not None and 0.0 < zrange < 3.0:
+            error = zrange - (target + self.offset)
+            # Two readings in a row, so one bogus return cannot lift it.
+            self._high = self._high + 1 if error > self.threshold else 0
+            if self._high >= self.ticks:
+                shift = min(error, self.max_jump - self.offset)
+            elif error < -self.threshold and self.offset > 0.0:
+                shift = -min(self.offset, -error)
+        self.offset += shift
+        bleed = min(self.offset, self.rate * dt)
+        self.offset -= bleed
+        return shift - bleed
+
+
 class CeilingWatch:
     """Last-resort check against flying into the ceiling.
 
@@ -906,6 +952,34 @@ class CeilingWatch:
             return f"ceiling {up:.2f} m above"
         if self._high >= self.ticks:
             return f"climbed to {z:.2f} m (target {self.height:.2f} m)"
+        return None
+
+
+class CrashWatch:
+    """Cuts the motors once the drone has crashed but is still running.
+
+    Flipped (roll or pitch past `max_tilt`) or sitting on something
+    (down-range under `ground` for `ground_ticks`): otherwise the motion
+    commands keep driving a crashed drone around the floor.
+    """
+
+    def __init__(self, max_tilt: float = 60.0, ground: float = 0.08,
+                 tilt_ticks: int = 3, ground_ticks: int = 10):
+        self.max_tilt, self.ground = max_tilt, ground
+        self.tilt_ticks, self.ground_ticks = tilt_ticks, ground_ticks
+        self._tilt = 0
+        self._low = 0
+
+    def check(self, roll, pitch, zrange) -> str | None:
+        tilted = (roll is not None and pitch is not None
+                  and max(abs(roll), abs(pitch)) > self.max_tilt)
+        low = zrange is not None and zrange < self.ground
+        self._tilt = self._tilt + 1 if tilted else 0
+        self._low = self._low + 1 if low else 0
+        if self._tilt >= self.tilt_ticks:
+            return f"tilted {max(abs(roll), abs(pitch)):.0f} deg (crashed)"
+        if self._low >= self.ground_ticks:
+            return f"down-range {zrange:.2f} m (on the ground or an object)"
         return None
 
 
@@ -944,7 +1018,8 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
             except Exception:
                 print(f"  ! could not verify {label}")
 
-        est = {"x": 0.0, "y": 0.0, "yaw": 0.0, "z": None, "zest": None, "vbat": None}
+        est = {"x": 0.0, "y": 0.0, "yaw": 0.0, "z": None, "zest": None, "vbat": None,
+               "roll": None, "pitch": None}
         lg = LogConfig(name="pose", period_in_ms=50)
         lg.add_variable("kalman.stateX", "float")
         lg.add_variable("kalman.stateY", "float")
@@ -964,6 +1039,21 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
         scf.cf.log.add_config(lg)
         lg.data_received_cb.add_callback(_on_data)
         lg.start()
+        # Separate block: the pose block is at the 26-byte limit.
+        att = LogConfig(name="attitude", period_in_ms=50)
+        att.add_variable("stabilizer.roll", "float")
+        att.add_variable("stabilizer.pitch", "float")
+
+        def _on_att(_ts, data, _cfg):
+            est["roll"] = data["stabilizer.roll"]
+            est["pitch"] = data["stabilizer.pitch"]
+
+        try:
+            scf.cf.log.add_config(att)
+            att.data_received_cb.add_callback(_on_att)
+            att.start()
+        except Exception as exc:
+            print(f"  ! no attitude log ({exc}); crash check uses height only")
         time.sleep(0.5)
         if est["vbat"] is not None:
             print(f"  battery {est['vbat']:.2f} V")
@@ -1028,6 +1118,8 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                 last_state = None
                 overhead_close = 0
                 z_cmd = height          # what MotionCommander is holding
+                soft = DropSoftener()
+                crash = CrashWatch()
                 if gains.climb:
                     print(f"  climbing over blocked corridors allowed up to "
                           f"{min(height + gains.max_climb, gains.max_altitude or 9):.2f} m")
@@ -1035,7 +1127,8 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                     while time.monotonic() - t0 < t_limit:
                         now = time.monotonic()
                         step_dt, previous = now - previous, now
-                        why = watch.check(mr.up, est["z"])
+                        why = (watch.check(mr.up, est["z"])
+                               or crash.check(est["roll"], est["pitch"], est["z"]))
                         if why:
                             emergency_stop(why)
                             return 1
@@ -1050,10 +1143,17 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                                   "left": mr.left, "right": mr.right, "up": mr.up}
                         pos = np.array([est["x"], est["y"]]) - origin
                         yaw = est["yaw"]
-                        v_body, state = ctrl.step(ranges, pos, step_dt, yaw, z=est["zest"])
+                        # The controller sees height as if no softening raise.
+                        zest = None if est["zest"] is None else est["zest"] - soft.offset
+                        v_body, state = ctrl.step(ranges, pos, step_dt, yaw, z=zest)
                         # Keep the runaway-climb check in step with a deliberate climb.
                         z_cmd = max(height, z_cmd + ctrl.vz * step_dt)
-                        watch.height = z_cmd
+                        # MotionCommander has no call to move its height target,
+                        # so shift its setpoint thread's base directly.
+                        shift = soft.update(est["z"], z_cmd, step_dt)
+                        if shift and getattr(mc, "_thread", None) is not None:
+                            mc._thread._z_base += shift
+                        watch.height = z_cmd + soft.offset
                         t = now - t0
                         if state != last_state:
                             print(f"  t={t:5.1f}s {state:13s} pos=({pos[0]:+.2f},{pos[1]:+.2f}) "

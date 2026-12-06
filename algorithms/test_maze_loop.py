@@ -91,6 +91,54 @@ class CeilingWatchTests(unittest.TestCase):
 
 
 
+class CrashWatchTests(unittest.TestCase):
+    def test_flipped_cuts(self):
+        w = ml.CrashWatch()
+        self.assertIsNone(w.check(170.0, 5.0, 0.3))
+        self.assertIsNone(w.check(170.0, 5.0, 0.3))
+        self.assertIn("tilted", w.check(170.0, 5.0, 0.3))
+
+    def test_brief_low_reading_over_an_object_does_not_cut(self):
+        w = ml.CrashWatch()
+        results = [w.check(2.0, 1.0, 0.05) for _ in range(5)] + [w.check(2.0, 1.0, 0.3)]
+        self.assertTrue(all(r is None for r in results))
+        self.assertIsNone(w.check(None, None, None))
+
+    def test_sitting_on_the_ground_cuts(self):
+        w = ml.CrashWatch()
+        results = [w.check(3.0, 2.0, 0.02) for _ in range(10)]
+        self.assertIn("down-range", results[-1])
+
+
+class DropSoftenerTests(unittest.TestCase):
+    def test_floor_falling_away_is_lowered_slowly(self):
+        s = ml.DropSoftener(rate=0.08)
+        dt = 1 / 15
+        s.update(0.32, 0.32, dt)                       # over the rocket top
+        first = s.update(0.55, 0.32, dt)               # off the end: floor
+        self.assertEqual(first, 0.0)                   # one reading: no lift yet
+        lifted = s.update(0.55, 0.32, dt)
+        self.assertGreater(lifted, 0.20)               # target follows the jump
+        drop = []
+        for _ in range(60):
+            drop.append(-s.update(0.32 + s.offset, 0.32, dt))
+        self.assertLessEqual(max(drop), 0.08 * dt + 1e-9)    # gentle way down
+        self.assertLess(s.offset, 0.02)
+
+    def test_single_spike_does_not_lift(self):
+        s = ml.DropSoftener()
+        s.update(2.5, 0.32, 0.05)
+        s.update(0.32, 0.32, 0.05)
+        self.assertEqual(s.offset, 0.0)
+
+    def test_edge_flicker_does_not_bob(self):
+        s = ml.DropSoftener()
+        for _ in range(2):
+            s.update(0.55, 0.32, 0.05)                 # floor
+        s.update(0.32, 0.32, 0.05)                     # rocket again
+        self.assertLess(s.offset, 0.02)                # raise taken back out
+        self.assertGreaterEqual(s.offset, 0.0)
+
 class ObstacleTests(unittest.TestCase):
     def run_scenario(self, name, **kw):
         _, world, start, side = ml.SCENARIOS[name]()
@@ -202,6 +250,20 @@ class LapTests(unittest.TestCase):
                     ml.MazeLoopController.step = original
                 self.assertTrue(log["finished"], log["reason"])
                 self.assertLess(log["final_error"], 0.3)
+
+    def test_lap_ending_on_takeoff_line_after_seeking_wall_stops(self):
+        """As in flight: took off 0.5 m from the wall, sought it, turned at
+        once, and came back along the takeoff line itself."""
+        c = ml.MazeLoopController("right", ml.MazeGains(min_lap_path=0.5))
+        c.step({"front": 2.0, "back": 2.0, "left": 2.0, "right": 2.0}, [0, 0], 0.05)
+        c.start = np.array([0.0, 0.0])
+        c._line_ref = np.array([0.0, -0.52])
+        c._closed_at = 1.0
+        c.path_length = 6.0
+        c.travel = c._start_travel
+        c.landmark = ("odometry", 0.0)
+        self.assertTrue(c._back_at_start({}, np.array([0.21, 0.03]), 0.0))
+        self.assertFalse(c._back_at_start({}, np.array([0.21, 0.60]), 0.0))
 
     def test_lap_flown_the_other_way_round_stops_at_start(self):
         """As in flight: it turns back at a tight spot and never recovers,
