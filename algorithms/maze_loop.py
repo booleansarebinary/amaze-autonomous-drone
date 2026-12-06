@@ -62,6 +62,25 @@ back and forth) can fake corner counts, but it cannot fake enclosed area.
     again without stopping, it has missed the start: it lands rather than
     keep lapping.
 
+OBSTACLES
+---------
+  * Low objects (well under flight height, e.g. 5-15 cm at 0.32 m): flown
+    over with no special logic. The Flow deck holds height above whatever is
+    below, so the drone rises over them and settles back. A horizontal cone
+    only sees an object this low from far off, so it is not taken for a wall.
+  * Tall objects with a gap beside them: wall following treats them as more
+    wall and goes round. After rounding a corner it only re-attaches to a
+    close face, so it does not steer into the corner it just rounded.
+  * Something blocking the corridor (ahead blocked AND the turn-away side
+    blocked): it hovers and climbs (--max-climb, default 0.15 m, capped
+    0.12 m under --wall-height). If ahead clears while the maze wall is still
+    beside it, the obstacle is lower than the walls: it flies over, holds
+    height for 0.5 m, then descends. If ahead never clears, or the side wall
+    disappears (it is reaching the wall tops), it comes down and treats it
+    as a dead end: it turns back and finishes the lap the other way round.
+  * While raised, a missing side wall is not taken for a corner.
+  Leave at least 0.5 m between an obstacle and a wall it should pass.
+
 ASSUMPTIONS
 -----------
   * Walls are roughly square to each other and to the drone's takeoff
@@ -128,10 +147,22 @@ class MazeGains:
     min_lap_path: float = 2.0       # [m] never finish a lap shorter than this
     max_seek: float = 2.5           # [m] give up looking for the first wall
     landmark_max: float = 3.5       # [m] longest range trusted as a landmark
+    close_hold: float = 0.30        # [m] a beam this close that then reads nothing is still close
+    close_hold_time: float = 2.0    # [s] ...for at most this long
     landmark_veto: float = 0.5      # [m] odometry overrides the range landmark beyond this
     min_lap_area: float = 0.30      # [m^2] area the path must enclose to count as a lap
     near_tol: float = 0.80          # [m] odometry distance from takeoff to start looking
     lateral_tol: float = 0.40       # [m] max sideways offset from the takeoff line
+    # Obstacles (needs a height estimate; step(z=None) disables climbing).
+    climb: bool = True              # climb over corridor-blocking obstacles
+    climb_rate: float = 0.10        # [m/s] up and down
+    max_climb: float = 0.15         # [m] most it climbs above its flight height
+    max_altitude: float | None = None   # [m] absolute cap, e.g. maze wall height - margin
+    climb_clear: float = 0.20       # [m] ahead counts as clear past turn distance + this
+    climb_headroom: float = 0.35    # [m] stop climbing if this close overhead
+    block_margin: float = 0.05      # [m] turn-away side "blocked" within turn distance + this
+                                    # (0.25 called a 0.8 m corridor beside an obstacle "blocked")
+    pass_dist: float = 0.50         # [m] flown at the raised height before descending
 
     @classmethod
     def flight(cls) -> "MazeGains":
@@ -153,6 +184,8 @@ class MazeLoopController:
     AROUND = "around_corner"
     SETTLE = "settle"
     RETURN = "return"
+    CLIMB = "climb_over"
+    DESCEND = "descend"
     DONE = "done"
     ABORT = "abort"
 
@@ -180,10 +213,20 @@ class MazeLoopController:
         self._after_settle = self.FOLLOW
         self._last_pos: np.ndarray | None = None
         self._hist = {name: deque(maxlen=max(1, self.g.range_median)) for name in AXES}
+        self._last_valid: dict = {}
+        self._blind = {name: 0.0 for name in AXES}
         self.area = 0.0             # signed area enclosed by the path [m^2]
         self._closed_at: float | None = None   # path length when the loop closed
         self._at_start_leg = False  # has been near takeoff on a valid finishing leg
         self._line_ref: np.ndarray | None = None   # a point on the line the lap is flown on
+        self.vz = 0.0               # vertical velocity command [m/s], + = up
+        self._z: float | None = None
+        self._base_z: float | None = None
+        self._up = BEAM_MAX_RANGE
+        self._elevated = False
+        self._over_path = 0.0
+        self._no_climb_until = 0.0
+        self._clear_count = 0
 
     # -- beam bookkeeping -----------------------------------------------------
 
@@ -214,8 +257,13 @@ class MazeLoopController:
     def turn_threshold(self) -> float:
         return self.g.standoff + self.g.turn_margin
 
-    def _clean(self, ranges: dict) -> dict:
-        """None, zero, NaN or beyond-range all mean 'nothing seen'.
+    def _clean(self, ranges: dict, dt: float = 0.0) -> dict:
+        """None, zero, NaN or beyond-range all mean 'nothing seen' -- except
+        straight after a close reading. The VL53L1x gives no valid reading
+        when a surface is only a few cm away, which cflib reports as None.
+        Read as 'clear', that made the drone press into a wall it was
+        touching. A wall cannot go from close to out of range in one tick,
+        so hold the last close reading (up to close_hold_time) instead.
 
         Returns median-filtered ranges for every decision. Raw readings are
         kept in self._raw for the panic push only: the VL53L1x throws
@@ -226,7 +274,16 @@ class MazeLoopController:
         for name in AXES:
             d = ranges.get(name)
             if d is None or not math.isfinite(d) or d <= 0.0 or d > BEAM_MAX_RANGE:
-                d = BEAM_MAX_RANGE
+                last = self._last_valid.get(name)
+                if (last is not None and last < self.g.close_hold
+                        and self._blind[name] < self.g.close_hold_time):
+                    d = last
+                    self._blind[name] += dt
+                else:
+                    d = BEAM_MAX_RANGE
+            else:
+                self._last_valid[name] = float(d)
+                self._blind[name] = 0.0
             buf = self._hist[name]
             buf.append(float(d))
             out[name] = float(np.median(buf))
@@ -336,13 +393,51 @@ class MazeLoopController:
                 push -= BEAM_DIRS_BODY[name] * self.g.k_panic * min(depth, 1.0)
         return push
 
+    # -- obstacles ------------------------------------------------------------
+
+    def _top_z(self) -> float:
+        """Highest altitude a climb may reach."""
+        top = self._base_z + self.g.max_climb
+        if self.g.max_altitude is not None:
+            top = min(top, self.g.max_altitude)
+        return top
+
+    def _front_blocked(self, r: dict, pos: np.ndarray):
+        """Something within turn distance ahead.
+
+        If the side it would turn toward is open, it is a corner or an
+        obstacle with a gap beside it: turn, and wall following takes the
+        drone round it. If that side is blocked too, the corridor is shut:
+        try climbing over before treating it as a dead end.
+        """
+        if (self.g.climb and self._z is not None
+                and self.path_length >= self._no_climb_until
+                and r[self.opposite] < self.turn_threshold + self.g.block_margin
+                and self._top_z() - self._z > 0.03):
+            self.state = self.CLIMB
+            self._clear_count = 0
+            self._seg_start = pos.copy()
+        else:
+            self._turn(away=True, pos=pos)
+
     # -- main entry point -----------------------------------------------------
 
-    def step(self, ranges: dict, pos, dt: float, yaw: float = 0.0):
-        """Returns (v_body (2,), state)."""
+    def step(self, ranges: dict, pos, dt: float, yaw: float = 0.0, z: float | None = None):
+        """Returns (v_body (2,), state). Vertical command is left in self.vz.
+
+        z is the height estimate [m]; without it the drone never climbs.
+        """
         if not math.isfinite(dt) or dt <= 0:
             raise ValueError("dt must be finite and positive")
-        r = self._clean(ranges)
+        self.vz = 0.0
+        if z is not None and math.isfinite(z):
+            self._z = float(z)
+            if self._base_z is None:
+                self._base_z = self._z
+        up = ranges.get("up")
+        self._up = (float(up) if up is not None and math.isfinite(up) and 0 < up < BEAM_MAX_RANGE
+                    else BEAM_MAX_RANGE)
+        r = self._clean(ranges, dt)
         pos = np.asarray(pos, dtype=float)
         if self.state is None:
             self._record_start(r, pos)
@@ -398,10 +493,12 @@ class MazeLoopController:
 
         elif self.state == self.FOLLOW:
             if r[self.front] < self.turn_threshold:
-                self._turn(away=True, pos=pos)
+                self._front_blocked(r, pos)
             else:
                 lost = r[self.wall] > self.lost_threshold
-                self._lost = self._lost + 1 if lost else 0
+                # Raised over an obstacle the beam can pass over the maze
+                # wall's top. That is not a corner: keep straight on.
+                self._lost = self._lost + 1 if lost and not self._elevated else 0
                 if self._lost >= self.g.lost_ticks:
                     self.state = self.CLEAR
                     self._seg_start = pos.copy()
@@ -418,8 +515,12 @@ class MazeLoopController:
 
         elif self.state == self.AROUND:
             if r[self.front] < self.turn_threshold:
-                self._turn(away=True, pos=pos)
-            elif r[self.wall] < self.lost_threshold:
+                self._front_blocked(r, pos)
+            elif r[self.wall] < min(self.lost_threshold, self.g.clear_dist + 0.25):
+                # Only re-attach to the face just rounded, which is close.
+                # A wall further off (e.g. the border behind a post) would
+                # pull the drone diagonally into the corner it just rounded,
+                # through the blind wedge between beams.
                 self.state = self.FOLLOW
                 self._lost = 0
             elif moved > self.g.reacquire_dist:
@@ -430,6 +531,46 @@ class MazeLoopController:
                 # the wall's end face is still ahead on the diagonal, which
                 # no beam can see; steering toward it cuts the corner.
                 v = self._along_speed(r[self.front], scale=0.7) * f
+
+        elif self.state == self.CLIMB:
+            # Hover in place and rise. Clear ahead while the maze wall is
+            # still beside us = an obstacle lower than the walls: go over.
+            wall_seen = r[self.wall] < self.lost_threshold
+            # With the wall height known, the altitude cap already keeps the
+            # drone below the wall tops, so the wall beside it need not be in
+            # view (right after a corner it often is not yet; requiring it
+            # cancelled a 4 cm climb over the rocket and turned the drone back).
+            walls_ok = wall_seen or self.g.max_altitude is not None
+            clear = r[self.front] > self.turn_threshold + self.g.climb_clear
+            self._clear_count = self._clear_count + 1 if clear else 0
+            if self._clear_count >= 2 and walls_ok:
+                self.state = self.FOLLOW
+                self._elevated = True
+                self._over_path = self.path_length
+            elif (self._z >= self._top_z() or self._up < self.g.climb_headroom
+                  or not walls_ok):
+                # Too tall, no headroom, or reaching the top of the maze
+                # walls: come back down and treat it as a dead end.
+                self.state = self.DESCEND
+            else:
+                self.vz = self.g.climb_rate
+                if wall_seen:
+                    v = self._lateral(r) * BEAM_DIRS_BODY[self.wall]
+
+        elif self.state == self.DESCEND:
+            if self._z <= self._base_z + 0.02:
+                self._no_climb_until = self.path_length + 0.5
+                self._turn(away=True, pos=pos)
+            else:
+                self.vz = -self.g.climb_rate
+
+        # Raised to clear an obstacle: hold it for pass_dist, then come down.
+        # Still over the obstacle, the Flow deck holds height above its top.
+        if self._elevated and self.state not in (self.CLIMB, self.DESCEND):
+            if self._z is None or self._z <= self._base_z + 0.02:
+                self._elevated = False
+            elif self.path_length - self._over_path > self.g.pass_dist:
+                self.vz = -self.g.climb_rate
 
         v = v + self._panic_push(r)
         n = float(np.linalg.norm(v))
@@ -478,6 +619,64 @@ def scenario_near_end():
     return "near_end", w, np.array([3.3, 0.35]), "right"
 
 
+@dataclass
+class Block(Rect):
+    """A box standing on the floor, h metres tall. Plain Rects are full height."""
+    h: float = math.inf
+
+
+WALL_H = 0.45   # simulated maze wall height [m]
+
+
+def _track(obstacles):
+    """4 x 3 m loop, island walls WALL_H tall, plus obstacles."""
+    return SimWorld([0, 0], [4, 3], rects=[Block([1, 1], [3, 2], WALL_H)] + obstacles)
+
+
+def scenario_obs_low():
+    """12 cm box (like the 3D-printed pieces) on the start straight: fly over it."""
+    return "obs_low", _track([Block([2.8, 0.2], [3.0, 0.5], 0.12)]), np.array([2.0, 0.35]), "right"
+
+
+def scenario_obs_post():
+    """Tall post against the outer wall, gap beside it: go around."""
+    return "obs_post", _track([Block([2.8, 0.0], [3.05, 0.4], 0.6)]), np.array([2.0, 0.35]), "right"
+
+
+def scenario_obs_free():
+    """Tall block right on the drone's line, too close to the wall to pass
+    that side: go around it on the island side."""
+    return ("obs_free", _track([Block([1.6, 2.55], [1.8, 2.75], 0.6)]),
+            np.array([2.0, 0.35]), "right")
+
+
+def _narrow(obstacles):
+    """3.2 x 2.4 m loop with 0.6 m corridors, like the real maze."""
+    return SimWorld([0, 0], [3.2, 2.4],
+                    rects=[Block([0.6, 0.6], [2.6, 1.8], WALL_H)] + obstacles)
+
+
+def scenario_obs_span():
+    """28 cm block filling a 0.6 m corridor: the only way on is over."""
+    return ("obs_span", _narrow([Block([2.2, 0.0], [2.35, 0.6], 0.28)]),
+            np.array([1.2, 0.28]), "right")
+
+
+def scenario_obs_tall_span():
+    """Full-height block filling the corridor: climb fails, it turns back."""
+    return ("obs_tall_span", _narrow([Block([2.2, 0.0], [2.35, 0.6], 0.6)]),
+            np.array([1.2, 0.28]), "right")
+
+
+OBSTACLE_SCENARIOS = {
+    "obs_low": scenario_obs_low,
+    "obs_post": scenario_obs_post,
+    "obs_free": scenario_obs_free,
+    "obs_span": scenario_obs_span,
+    "obs_tall_span": scenario_obs_tall_span,
+}
+
+
 SCENARIOS = {
     "ring_outer": scenario_ring_outer,
     "near_end": scenario_near_end,
@@ -485,14 +684,24 @@ SCENARIOS = {
     "notched": scenario_notched,
     "far_start": scenario_far_start,
 }
+SCENARIOS.update(OBSTACLE_SCENARIOS)
+SCENARIO_GAINS = {"obs_span": dict(standoff=0.28), "obs_tall_span": dict(standoff=0.28)}
 
 
 def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
              dt: float = 1 / 15, t_limit: float = 240.0, tau: float = 0.25,
              drone_radius: float = 0.09, sensor_delay: float = 0.0,
              range_noise: float = 0.0, spike_rate: float = 0.0, odom_scale: float = 0.0,
-             odom_walk: float = 0.0, yaw: float = 0.0, seed: int = 0):
+             odom_walk: float = 0.0, yaw: float = 0.0, seed: int = 0,
+             height: float = 0.32, ceiling: float = 1.8, body: float = 0.03,
+             min_range: float = 0.0):
     """Fly the controller in a simulated maze.
+
+    Heights: rects are Blocks of height h (plain Rects are full height). The
+    drone holds `height` above whatever is below it, as the Flow deck does,
+    with a lag. A horizontal 27-degree cone sees a block only if the block
+    reaches up into it. A block collides if it is taller than the drone's
+    underside (height minus `body`). The up beam reads `ceiling`.
 
     Velocity follows the command through a first-order lag. Optional faults:
     Gaussian range noise [m], per-beam chance of a bogus short reading
@@ -505,39 +714,74 @@ def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
     vel = np.zeros(2)
     odom = pos.copy()
     queue = deque(maxlen=int(math.ceil(sensor_delay / dt)) + 1)
-    log = {"t": [], "pos": [], "state": [], "clearance": []}
+    log = {"t": [], "pos": [], "state": [], "clearance": [], "z": []}
     t = 0.0
     collided = False
+    tan_half = math.tan(math.radians(BEAM_FOV_DEG / 2))
+    z_cmd = z_est = height          # MotionCommander target / estimator height
+    below_f = 0.0                   # estimator's lagged view of the surface height
+
+    def surface(p):
+        tops = [getattr(r, "h", math.inf) for r in world.rects
+                if np.all(p >= r.lo) and np.all(p <= r.hi)]
+        tops = [h for h in tops if math.isfinite(h)]
+        return max(tops, default=0.0)
+
+    def worlds(p, z_true):
+        seen, solid = [], []
+        for r in world.rects:
+            h = getattr(r, "h", math.inf)
+            d = float(np.linalg.norm(np.maximum(np.maximum(r.lo - p, p - r.hi), 0.0)))
+            if h > z_true - d * tan_half:
+                seen.append(r)
+            if h > z_true - body:
+                solid.append(r)
+        return (SimWorld(world.bounds_lo, world.bounds_hi, seen),
+                SimWorld(world.bounds_lo, world.bounds_hi, solid))
+
     while True:
-        ranges = simulate_ranger(world, pos, yaw)
+        z_true = z_est + below_f
+        seen_world, solid_world = worlds(pos, z_true)
+        ranges = simulate_ranger(seen_world, pos, yaw)
         if range_noise > 0:
             ranges = {k: v + rng.normal(0.0, range_noise) for k, v in ranges.items()}
         if spike_rate > 0:
             # Single-frame bogus short returns, as the VL53L1x sometimes gives.
             ranges = {k: (rng.uniform(0.02, 0.3) if rng.random() < spike_rate else v)
                       for k, v in ranges.items()}
+        ranges["up"] = min(BEAM_MAX_RANGE, ceiling - z_true)
+        # Too close for the ToF: no valid reading, which cflib gives as None.
+        ranges = {k: (None if v is not None and v < min_range else v) for k, v in ranges.items()}
         queue.append(ranges)
-        v_body, state = ctrl.step(queue[0], odom, dt, yaw)
+        v_body, state = ctrl.step(queue[0], odom, dt, yaw, z=z_est)
         log["t"].append(t)
         log["pos"].append(pos.copy())
         log["state"].append(state)
-        log["clearance"].append(world.clearance(pos) - drone_radius)
+        log["z"].append(z_true)
+        log["clearance"].append(solid_world.clearance(pos) - drone_radius)
         if state in (ctrl.DONE, ctrl.ABORT) or t >= t_limit:
             break
         v_cmd = rot(yaw) @ v_body
         decay = math.exp(-dt / tau)
         step = v_cmd * dt + (vel - v_cmd) * tau * (1.0 - decay)
         vel = v_cmd + (vel - v_cmd) * decay
-        if world.segment_clearance(pos, pos + step) - drone_radius <= 0:
+        if solid_world.segment_clearance(pos, pos + step) - drone_radius <= 0:
             collided = True
             break
         pos = pos + step
+        # Vertical: target integrates vz; estimator height lags it; the
+        # estimator also lags a change in the surface below (terrain follow).
+        z_cmd += ctrl.vz * dt
+        z_est += (z_cmd - z_est) * (1.0 - math.exp(-dt / 0.3))
+        below_f += (surface(pos) - below_f) * (1.0 - math.exp(-dt / 0.25))
         odom = odom + step * (1.0 + odom_scale) + rng.normal(0.0, odom_walk * math.sqrt(dt), 2)
         t += dt
 
     log["pos"] = np.array(log["pos"])
     log["t"] = np.array(log["t"])
     log["clearance"] = np.array(log["clearance"])
+    log["z"] = np.array(log["z"])
+    log["climbed"] = bool(np.any(np.array([s == ctrl.CLIMB for s in log["state"]])))
     log["collided"] = collided
     log["finished"] = ctrl.state == ctrl.DONE and not collided
     log["final_error"] = float(np.linalg.norm(pos - np.asarray(start)))
@@ -559,10 +803,13 @@ def plot_runs(runs, save=None):
     fig, axes = plt.subplots(1, len(runs), figsize=(4.6 * len(runs), 4.4), squeeze=False)
     colors = {MazeLoopController.FOLLOW: "#0b8043", MazeLoopController.CLEAR: "#e37400",
               MazeLoopController.AROUND: "#e37400", MazeLoopController.SETTLE: "#c5221f",
-              MazeLoopController.SEEK_WALL: "#1f77b4", MazeLoopController.RETURN: "#1f77b4"}
+              MazeLoopController.SEEK_WALL: "#1f77b4", MazeLoopController.RETURN: "#1f77b4",
+              MazeLoopController.CLIMB: "#7b1fa2", MazeLoopController.DESCEND: "#7b1fa2"}
     for ax, (name, world, start, log) in zip(axes[0], runs):
         for r in world.rects:
-            ax.add_patch(Rectangle(r.lo, *(r.hi - r.lo), facecolor="#555", alpha=0.35))
+            low = math.isfinite(getattr(r, "h", math.inf)) and r.h < 0.4
+            ax.add_patch(Rectangle(r.lo, *(r.hi - r.lo), facecolor="#d08b00" if low else "#555",
+                                   alpha=0.5 if low else 0.35))
         ax.add_patch(Rectangle(world.bounds_lo, *(world.bounds_hi - world.bounds_lo),
                                fill=False, lw=2, edgecolor="#555"))
         pos = log["pos"]
@@ -596,9 +843,10 @@ def stress(trials: int = 100, seed: int = 3):
     for k in range(trials):
         name = list(SCENARIOS)[k % len(SCENARIOS)]
         _, world, start, side = SCENARIOS[name]()
-        log = simulate(world, start, side, MazeGains.flight(),
+        log = simulate(world, start, side,
+                       MazeGains(**{**MazeGains.flight().__dict__, **SCENARIO_GAINS.get(name, {})}),
                        range_noise=rng.uniform(0.0, 0.03),
-                       sensor_delay=rng.uniform(0.0, 0.15),
+                       sensor_delay=rng.uniform(0.0, 0.15), min_range=0.15,
                        odom_scale=rng.uniform(-0.05, 0.05),
                        odom_walk=rng.uniform(0.0, 0.03),
                        yaw=math.radians(rng.uniform(-4, 4)),
@@ -638,15 +886,20 @@ class CeilingWatch:
     caught.
     """
 
-    def __init__(self, height: float, ticks: int = 3):
+    def __init__(self, height: float, ticks: int = 3, margin: float = CUT_CLIMB):
         self.height = height
         self.ticks = ticks
+        # Over an object the down-range reads to its top and the Flow deck
+        # lifts the drone by the object's height; past it the range suddenly
+        # reads the floor again. The margin must cover the tallest object
+        # flown over, or that jump cuts the motors (it did, over the rocket).
+        self.margin = margin
         self._close = 0
         self._high = 0
 
     def check(self, up, z) -> str | None:
         close = up is not None and 0.0 < up < CUT_OVERHEAD
-        high = z is not None and self.height + CUT_CLIMB < z < 3.0  # >3 m = invalid
+        high = z is not None and self.height + self.margin < z < 3.0  # >3 m = invalid
         self._close = self._close + 1 if close else 0
         self._high = self._high + 1 if high else 0
         if self._close >= self.ticks:
@@ -691,13 +944,14 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
             except Exception:
                 print(f"  ! could not verify {label}")
 
-        est = {"x": 0.0, "y": 0.0, "yaw": 0.0, "z": None, "vbat": None}
+        est = {"x": 0.0, "y": 0.0, "yaw": 0.0, "z": None, "zest": None, "vbat": None}
         lg = LogConfig(name="pose", period_in_ms=50)
         lg.add_variable("kalman.stateX", "float")
         lg.add_variable("kalman.stateY", "float")
         lg.add_variable("stabilizer.yaw", "float")
         lg.add_variable("range.zrange", "uint16_t")   # Flow deck height [mm]
         lg.add_variable("pm.vbat", "float")
+        lg.add_variable("kalman.stateZ", "float")     # height estimate (for climbing)
 
         def _on_data(_ts, data, _cfg):
             est["x"] = data["kalman.stateX"]
@@ -705,6 +959,7 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
             est["yaw"] = math.radians(data["stabilizer.yaw"])
             est["z"] = data["range.zrange"] / 1000.0
             est["vbat"] = data["pm.vbat"]
+            est["zest"] = data["kalman.stateZ"]
 
         scf.cf.log.add_config(lg)
         lg.data_received_cb.add_callback(_on_data)
@@ -713,7 +968,8 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
         if est["vbat"] is not None:
             print(f"  battery {est['vbat']:.2f} V")
             if est["vbat"] < 3.7:
-                print("  ! battery low -- it may refuse to take off. Charge or swap it.")
+                print("  ! battery low -- it may sag in flight and lose height and position "
+                      "tracking. Consider charging or swapping it.")
         try:
             arming = getattr(scf.cf, "supervisor", None) or scf.cf.platform
             arming.send_arming_request(True)
@@ -743,7 +999,10 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                 time.sleep(0.02)
             print(f"  !!! {why} -- MOTORS CUT. Power-cycle the drone before the next flight.")
 
-        watch = CeilingWatch(height)
+        # Anything the drone may fly over is at most wall height (else assume
+        # the 0.48 m maze walls). Without climbing, only low clutter.
+        over = gains.max_altitude + 0.12 if gains.max_altitude is not None else 0.48
+        watch = CeilingWatch(height, margin=CUT_CLIMB + (over if gains.climb else 0.0))
         try:
             with Multiranger(scf) as mr, MotionCommander(scf, default_height=height) as mc:
                 # Settle at height before sensing, watching the ceiling.
@@ -768,6 +1027,10 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                 previous = t0 - dt
                 last_state = None
                 overhead_close = 0
+                z_cmd = height          # what MotionCommander is holding
+                if gains.climb:
+                    print(f"  climbing over blocked corridors allowed up to "
+                          f"{min(height + gains.max_climb, gains.max_altitude or 9):.2f} m")
                 try:
                     while time.monotonic() - t0 < t_limit:
                         now = time.monotonic()
@@ -787,12 +1050,16 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                                   "left": mr.left, "right": mr.right, "up": mr.up}
                         pos = np.array([est["x"], est["y"]]) - origin
                         yaw = est["yaw"]
-                        v_body, state = ctrl.step(ranges, pos, step_dt, yaw)
+                        v_body, state = ctrl.step(ranges, pos, step_dt, yaw, z=est["zest"])
+                        # Keep the runaway-climb check in step with a deliberate climb.
+                        z_cmd = max(height, z_cmd + ctrl.vz * step_dt)
+                        watch.height = z_cmd
                         t = now - t0
                         if state != last_state:
                             print(f"  t={t:5.1f}s {state:13s} pos=({pos[0]:+.2f},{pos[1]:+.2f}) "
                                   f"travel={ctrl.front} wall={ctrl.wall} turns={ctrl.net_turns:+d} "
-                                  f"up={-1.0 if mr.up is None else mr.up:.2f}")
+                                  f"up={-1.0 if mr.up is None else mr.up:.2f} "
+                                  f"z={-1.0 if est['zest'] is None else est['zest']:.2f}")
                             last_state = state
                         if state in (ctrl.DONE, ctrl.ABORT):
                             print(f"  {state}: {ctrl.reason} -- landing.")
@@ -804,7 +1071,7 @@ def fly(uri: str, side: str, height: float, gains: MazeGains,
                             print(f"  t={t:5.1f} {state:13s} F={fmt(mr.front):.2f} "
                                   f"B={fmt(mr.back):.2f} L={fmt(mr.left):.2f} "
                                   f"R={fmt(mr.right):.2f} v=({v_body[0]:+.2f},{v_body[1]:+.2f})")
-                        mc.start_linear_motion(float(v_body[0]), float(v_body[1]), 0.0,
+                        mc.start_linear_motion(float(v_body[0]), float(v_body[1]), float(ctrl.vz),
                                                rate_yaw=math.degrees(yaw_rate))
                         time.sleep(max(0.0, dt - (time.monotonic() - now)))
                     else:
@@ -847,6 +1114,12 @@ def main(argv=None):
                     help="area [m^2] the path must enclose before it counts as a lap (default 0.30)")
     ap.add_argument("--near-tol", type=float, default=None,
                     help="how close to takeoff [m, odometry] before looking for the start (default 0.80)")
+    ap.add_argument("--no-climb", action="store_true",
+                    help="never climb over obstacles; a blocked corridor is a dead end")
+    ap.add_argument("--max-climb", type=float, default=None,
+                    help="most it climbs above flight height to clear an obstacle [m] (default 0.15)")
+    ap.add_argument("--wall-height", type=float, default=None,
+                    help="maze wall height [m]; climbs stay 0.12 m below it")
     ap.add_argument("--timeout", type=float, default=180.0)
     ap.add_argument("--rate", type=float, default=15.0)
     ap.add_argument("--diag", action="store_true")
@@ -857,6 +1130,12 @@ def main(argv=None):
         gains.standoff = args.standoff
     if args.speed is not None:
         gains.v_cruise = args.speed
+    if args.no_climb:
+        gains.climb = False
+    if args.max_climb is not None:
+        gains.max_climb = args.max_climb
+    if args.wall_height is not None:
+        gains.max_altitude = args.wall_height - 0.12
     if args.min_area is not None:
         gains.min_lap_area = args.min_area
     if args.near_tol is not None:
@@ -880,11 +1159,13 @@ def main(argv=None):
     runs = []
     for name in names:
         label, world, start, side = SCENARIOS[name]()
-        log = simulate(world, start, side, gains)
+        g = MazeGains(**{**gains.__dict__, **SCENARIO_GAINS.get(name, {})})
+        log = simulate(world, start, side, g)
         verdict = "lap done" if log["finished"] else ("COLLIDED" if log["collided"] else log["reason"])
         print(f"{label:12s} {verdict:10s} {log['duration']:6.1f} s  path {log['path_length']:5.2f} m  "
               f"turns {log['net_turns']:+d}  stop error {log['final_error']:.2f} m  "
-              f"min clearance {log['clearance'].min():.2f} m  landmark {log['landmark'][0]}")
+              f"min clearance {log['clearance'].min():.2f} m  landmark {log['landmark'][0]}  "
+              f"{'climbed, ' if log['climbed'] else ''}max height {log['z'].max():.2f} m")
         runs.append((label, world, start, log))
     if not args.no_plot:
         plot_runs(runs, save=args.save)

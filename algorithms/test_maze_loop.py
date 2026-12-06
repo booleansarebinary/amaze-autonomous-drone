@@ -35,6 +35,25 @@ class TurnBookkeepingTests(unittest.TestCase):
         c.step(clear, [0.04, 0], 0.05)
         self.assertEqual((c.front, c.net_turns), ("front", 0))
 
+    def test_too_close_dropout_still_pushes_away_from_wall(self):
+        """Right wall at 0.12 m, then the sensor gives no reading (too close).
+        The drone must keep moving away (+y), not toward it."""
+        c = ml.MazeLoopController("right", ml.MazeGains.flight())
+        near = {"front": 2.0, "back": 2.0, "left": 0.6, "right": 0.12}
+        for _ in range(3):
+            c.step(near, [0, 0], 1 / 15)
+        for _ in range(10):
+            v, state = c.step(dict(near, right=None), [0, 0], 1 / 15)
+            self.assertGreater(v[1], 0.0)           # away from the right wall
+            self.assertNotEqual(state, c.CLEAR)     # not mistaken for a corner
+
+    def test_far_dropout_still_counts_as_clear(self):
+        c = ml.MazeLoopController("right", ml.MazeGains.flight())
+        far = {"front": 2.0, "back": 2.0, "left": 0.6, "right": 0.9}
+        c.step(far, [0, 0], 1 / 15)
+        c.step(dict(far, right=None), [0, 0], 1 / 15)
+        self.assertEqual(c._raw["right"], ml.BEAM_MAX_RANGE)
+
     def test_missing_readings_count_as_clear(self):
         c = ml.MazeLoopController("right")
         v, state = c.step({"front": None, "back": 0.0, "left": float("nan"), "right": 0.35},
@@ -64,10 +83,73 @@ class CeilingWatchTests(unittest.TestCase):
         results = [w.check(None, 0.70) for _ in range(3)]
         self.assertIn("climbed", results[2])
 
+    def test_floor_reappearing_after_an_object_does_not_cut(self):
+        """Held 0.36 m above a 0.23 m rocket, the floor then reads ~0.6 m."""
+        w = ml.CeilingWatch(0.36, margin=ml.CUT_CLIMB + 0.48)
+        self.assertTrue(all(w.check(None, 0.62) is None for _ in range(10)))
+        self.assertIn("climbed", [w.check(None, 1.3) for _ in range(3)][2])
+
+
+
+class ObstacleTests(unittest.TestCase):
+    def run_scenario(self, name, **kw):
+        _, world, start, side = ml.SCENARIOS[name]()
+        gains = ml.MazeGains(**{**ml.MazeGains.flight().__dict__,
+                                **ml.SCENARIO_GAINS.get(name, {})})
+        return ml.simulate(world, start, side, gains, **kw)
+
+    def test_every_obstacle_scenario_laps_without_touching(self):
+        for name in ml.OBSTACLE_SCENARIOS:
+            with self.subTest(name):
+                log = self.run_scenario(name)
+                self.assertTrue(log["finished"], log["reason"])
+                self.assertLess(log["final_error"], 0.15)
+                self.assertGreater(log["clearance"].min(), 0.08)
+
+    def test_low_box_is_flown_over_without_climbing(self):
+        log = self.run_scenario("obs_low")
+        self.assertFalse(log["climbed"])
+        self.assertGreater(log["z"].max(), 0.40)   # height hold rode over it
+
+    def test_blocked_corridor_is_climbed(self):
+        log = self.run_scenario("obs_span")
+        self.assertTrue(log["climbed"])
+        self.assertEqual(log["net_turns"], 4)      # went over, not back
+
+    def test_too_tall_blocker_turns_back_and_stays_low(self):
+        log = self.run_scenario("obs_tall_span")
+        self.assertTrue(log["climbed"])            # tried
+        self.assertLess(log["z"].max(), 0.32 + 0.15 + 0.03)   # within max_climb
+
+    def test_climb_continues_without_side_wall_when_wall_height_known(self):
+        """As in flight: blocked just after rounding a corner, before the
+        wall beside it is back in view. With --wall-height it must keep
+        climbing, not give up and turn back."""
+        for cap, expected in ((0.36, ml.MazeLoopController.CLIMB),
+                              (None, ml.MazeLoopController.DESCEND)):
+            with self.subTest(max_altitude=cap):
+                c = ml.MazeLoopController("right", ml.MazeGains(max_altitude=cap))
+                blocked = {"front": 0.3, "back": 2.0, "left": 0.3, "right": 0.35, "up": 1.3}
+                c.step(blocked, [0, 0], 1 / 15, z=0.30)
+                self.assertEqual(c.state, c.CLIMB)
+                _, state = c.step(dict(blocked, right=2.0), [0, 0], 1 / 15, z=0.31)
+                self.assertEqual(state, expected)
+                if expected == c.CLIMB:
+                    self.assertGreater(c.vz, 0.0)
+
+    def test_no_height_means_no_climbing(self):
+        c = ml.MazeLoopController("right")
+        r = {"front": 0.3, "back": 2.0, "left": 0.35, "right": 0.3}
+        c.step(r, [0, 0], 0.05)
+        self.assertEqual(c.state, c.SETTLE)        # turned, did not climb
+        self.assertEqual(c.vz, 0.0)
+
 
 class LapTests(unittest.TestCase):
     def test_every_scenario_completes_one_lap_near_start(self):
         for name, make in ml.SCENARIOS.items():
+            if name in ml.OBSTACLE_SCENARIOS:
+                continue
             with self.subTest(name):
                 _, world, start, side = make()
                 log = ml.simulate(world, start, side)
