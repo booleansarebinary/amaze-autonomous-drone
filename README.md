@@ -28,7 +28,7 @@ efficiency, remaining failures, and reproducible comparisons, and
 Run the simulator from the repository root:
 
 ```bash
-python3 algorithms/cache/orbit_prototype.py --scenario circle
+python3 old/orbit_prototype.py --scenario circle
 ```
 
 For real flight, use a Crazyflie with Flow deck v2, Multi-ranger and Crazyradio,
@@ -38,7 +38,7 @@ surface intersecting the sensors at flight height. The drone approaches that
 clearance sideways, then follows the surface counterclockwise.
 
 ```bash
-python3 algorithms/cache/orbit_prototype.py --fly \
+python3 old/orbit_prototype.py --fly \
   --uri radio://0/80/2M/E7E7E7E7E7 --height 0.45 --speed 0.10 \
   --clearance 0.55 --timeout 120 --max-radius 3 --diag
 ```
