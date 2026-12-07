@@ -54,9 +54,9 @@ except ImportError:  # run as a script from inside algorithms/
     from console import error, say, warn
 
 try:
-    from algorithms.battery import check_battery
+    from algorithms.preflight import URI, preflight
 except ImportError:  # run as a script from inside algorithms/
-    from battery import check_battery
+    from preflight import URI, preflight
 
 try:
     from algorithms.reactive_nav import BEAM_DIRS_BODY, BEAM_FOV_DEG, BEAM_MAX_RANGE, rot, wrap_pi
@@ -64,7 +64,7 @@ except ImportError:  # run as a script from inside algorithms/
     from reactive_nav import BEAM_DIRS_BODY, BEAM_FOV_DEG, BEAM_MAX_RANGE, rot, wrap_pi
 
 # -- flight settings ----------------------------------------------------------
-URI = "radio://0/80/2M/E7E7E7E7E7"
+DECKS = ("bcFlow2", "bcMultiranger")  # checked before takeoff
 SIDE = "right"  # wall kept beside the drone
 HEIGHT = 0.32  # [m] flight height
 WALL_HEIGHT = 0.48  # [m] maze walls; climbs stay 0.12 m below their tops
@@ -633,23 +633,14 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
     ctrl = MazeLoopController(SIDE, gains)
     dt = 1.0 / RATE_HZ
     say("MODE: FLIGHT -- this will take off")
-    say(f"uri {URI}   height {HEIGHT:.2f} m   wall on the {SIDE}")
+    say(f"height {HEIGHT:.2f} m   wall on the {SIDE}")
     say(f"standoff {gains.standoff:.2f} m   speed {gains.v_cruise:.2f} m/s")
     say("Take off on a straight, square to the corridor, ~standoff from the wall.")
 
     cflib.crtp.init_drivers()
+    say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
-        for param, label in [
-            ("deck.bcFlow2", "Flow deck v2"),
-            ("deck.bcMultiranger", "Multi-ranger"),
-        ]:
-            try:
-                if not int(scf.cf.param.get_value(param, timeout=2.0)):
-                    error(f"{label} not detected. Aborting.")
-                    return 1
-                say(f"{label}: detected")
-            except Exception:
-                warn(f"could not verify {label}")
+        preflight(scf, DECKS)
 
         est = {
             "x": 0.0,
@@ -695,7 +686,6 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
         except Exception as exc:
             warn(f"no attitude log ({exc}); crash check uses height only")
         time.sleep(0.5)
-        check_battery(scf)
         try:
             arming = getattr(scf.cf, "supervisor", None) or scf.cf.platform
             arming.send_arming_request(True)
