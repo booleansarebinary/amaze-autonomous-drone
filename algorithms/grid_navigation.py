@@ -114,9 +114,7 @@ def astar(grid: Grid, start: Cell, goal: Cell) -> list[Cell] | None:
                 best_cost[neighbor] = candidate_cost
                 predecessors[neighbor] = cell
                 priority = candidate_cost + manhattan_distance(neighbor, goal)
-                heapq.heappush(
-                    frontier, (priority, next(sequence), candidate_cost, neighbor)
-                )
+                heapq.heappush(frontier, (priority, next(sequence), candidate_cost, neighbor))
 
     return None
 
@@ -156,8 +154,7 @@ class GridCoordinates:
         if (
             not isinstance(point_m, tuple)
             or len(point_m) != 2
-            or any(type(value) not in (int, float) or not math.isfinite(value)
-                   for value in point_m)
+            or any(type(value) not in (int, float) or not math.isfinite(value) for value in point_m)
         ):
             raise ValueError("world point must be an (x, y) tuple of finite numbers in meters")
 

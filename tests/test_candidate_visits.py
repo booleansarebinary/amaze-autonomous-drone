@@ -167,8 +167,11 @@ class CandidateReturnTests(unittest.TestCase):
 
     def test_home_position_and_repeated_events_do_not_restart_search(self):
         visits = CandidateVisits(Grid(4, 2), [(3, 0)], home=(0, 0))
-        for plan in [visits.simulate_detection((0, 0)),
-                     visits.simulate_detection((1, 0)), visits.plan_next((0, 0))]:
+        for plan in [
+            visits.simulate_detection((0, 0)),
+            visits.simulate_detection((1, 0)),
+            visits.plan_next((0, 0)),
+        ]:
             self.assertEqual(plan.status, "return_planned")
             self.assertEqual(plan.target, (0, 0))
             self.assertEqual(plan.route[-1], (0, 0))

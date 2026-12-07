@@ -25,13 +25,24 @@ def route_figure(original_grid, planning_grid, start, goal, route):
         (planning_grid.blocked - original_grid.blocked, "#edbe72", "Clearance exclusion"),
     ):
         for index, (x, y) in enumerate(sorted(cells)):
-            axes.add_patch(Rectangle(
-                (x - 0.5, y - 0.5), 1, 1, facecolor=color, edgecolor="#555555",
-                label=label if index == 0 else "_nolegend_",
-            ))
+            axes.add_patch(
+                Rectangle(
+                    (x - 0.5, y - 0.5),
+                    1,
+                    1,
+                    facecolor=color,
+                    edgecolor="#555555",
+                    label=label if index == 0 else "_nolegend_",
+                )
+            )
     if route is not None:
-        axes.plot([cell[0] for cell in route], [cell[1] for cell in route],
-                  "o-", color="#2463a0", label="Planned route")
+        axes.plot(
+            [cell[0] for cell in route],
+            [cell[1] for cell in route],
+            "o-",
+            color="#2463a0",
+            label="Planned route",
+        )
     axes.scatter(*start, marker="^", s=100, color="#16713c", label="Start", zorder=4)
     axes.scatter(*goal, marker="*", s=150, color="#772f96", label="Goal", zorder=5)
     title = "Planned route (offline)" if route is not None else "Planned route (offline): No route"

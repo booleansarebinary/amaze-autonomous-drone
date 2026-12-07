@@ -40,9 +40,7 @@ class GridPointConversionTests(unittest.TestCase):
             for x in range(9):
                 for y in range(5):
                     with self.subTest(point=(x, y)):
-                        self.assertEqual(
-                            mission.to_cell(*mission.to_meters((x, y))), (x, y)
-                        )
+                        self.assertEqual(mission.to_cell(*mission.to_meters((x, y))), (x, y))
             self.assertEqual(mission.to_meters((8, 4)), (1.0, 1.5))
 
     def test_between_point_coordinates_snap_to_nearest_grid_point(self):
@@ -273,9 +271,7 @@ class MapEdgeRouteTests(unittest.TestCase):
     def test_complete_plan_does_not_export_outside_waypoints(self):
         area = (0, 0.26, 0, 0.2)
         obstacle = (0.09, 0.09, 0.21, 0.11)
-        with patch.multiple(
-            mission, AREA=area, CELL=0.1, CLEARANCE=0.02, HOME=(0.2, 0.0)
-        ):
+        with patch.multiple(mission, AREA=area, CELL=0.1, CLEARANCE=0.02, HOME=(0.2, 0.0)):
             legs = mission.plan([(0.2, 0.2)], [obstacle])
             self.assertEqual([stop for stop, _ in legs], [(0.2, 0.2), (0.2, 0.0)])
             for _, waypoints in legs:
@@ -314,18 +310,14 @@ class ContinuousSegmentTests(unittest.TestCase):
         ]
         for area, target, obstacle in cases:
             with self.subTest(target=target):
-                with patch.multiple(
-                    mission, AREA=area, CELL=1, CLEARANCE=0.1, HOME=(0.0, 0.0)
-                ):
+                with patch.multiple(mission, AREA=area, CELL=1, CLEARANCE=0.1, HOME=(0.0, 0.0)):
                     legs = mission.plan([target], [obstacle])
                     self.assertEqual([stop for stop, _ in legs], [target, (0.0, 0.0)])
                     self.assert_route_avoids_rectangle(legs, (0.0, 0.0), obstacle)
 
     def test_plan_reports_no_path_when_thin_barrier_spans_the_map(self):
         barrier = (0.45, -0.1, 0.55, 1.1)
-        with patch.multiple(
-            mission, AREA=(0, 2, 0, 1), CELL=1, CLEARANCE=0.1, HOME=(0.0, 0.0)
-        ):
+        with patch.multiple(mission, AREA=(0, 2, 0, 1), CELL=1, CLEARANCE=0.1, HOME=(0.0, 0.0)):
             with self.assertRaisesRegex(SystemExit, "No path"):
                 mission.plan([(2.0, 0.0)], [barrier])
 
@@ -347,7 +339,8 @@ class ContinuousSegmentTests(unittest.TestCase):
                 distance_squared = gap_x * gap_x + gap_y * gap_y
                 # Allow floating-point rounding at an exactly clear segment.
                 self.assertGreaterEqual(
-                    distance_squared + 1e-12, clearance * clearance,
+                    distance_squared + 1e-12,
+                    clearance * clearance,
                     f"segment {start} to {end} is too close to {obstacle}",
                 )
                 start = end
@@ -359,17 +352,13 @@ class ContinuousSegmentTests(unittest.TestCase):
         ]
         for area, target, obstacle in cases:
             with self.subTest(target=target):
-                with patch.multiple(
-                    mission, AREA=area, CELL=1, CLEARANCE=0.2, HOME=(0.0, 0.0)
-                ):
+                with patch.multiple(mission, AREA=area, CELL=1, CLEARANCE=0.2, HOME=(0.0, 0.0)):
                     legs = mission.plan([target], [obstacle])
                     self.assert_route_keeps_clearance(legs, (0.0, 0.0), obstacle, 0.2)
 
     def test_plan_reports_no_path_when_only_clearance_closes_corridor(self):
         barrier = (0.45, 0.25, 0.55, 0.75)
-        with patch.multiple(
-            mission, AREA=(0, 2, 0, 1), CELL=1, CLEARANCE=0.3, HOME=(0.0, 0.0)
-        ):
+        with patch.multiple(mission, AREA=(0, 2, 0, 1), CELL=1, CLEARANCE=0.3, HOME=(0.0, 0.0)):
             with self.assertRaisesRegex(SystemExit, "No path"):
                 mission.plan([(2.0, 0.0)], [barrier])
 

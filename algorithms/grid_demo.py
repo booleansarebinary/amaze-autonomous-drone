@@ -18,8 +18,10 @@ def load_grid(path: Path) -> Grid:
         raise ValueError("map requires width and height; only blocked is optional")
     blocked = data.get("blocked", [])
     if not isinstance(blocked, list) or any(
-        not isinstance(cell, list) or len(cell) != 2
-        or any(type(value) is not int for value in cell) for cell in blocked
+        not isinstance(cell, list)
+        or len(cell) != 2
+        or any(type(value) is not int for value in cell)
+        for cell in blocked
     ):
         raise ValueError("blocked must be a list of integer [x, y] pairs")
     # JSON arrays become tuples at the existing grid boundary; Grid validates
@@ -59,7 +61,9 @@ def main(argv=None) -> int:
     parser.add_argument("--footprint-radius-m", type=float, help="provisional enclosing radius")
     parser.add_argument("--margin-m", type=float, help="provisional extra clearance")
     parser.add_argument("--plot", type=Path, help="save an optional PNG to a new file")
-    parser.add_argument("--export", type=Path, help="save the planned route and settings as new JSON")
+    parser.add_argument(
+        "--export", type=Path, help="save the planned route and settings as new JSON"
+    )
     args = parser.parse_args(argv)
     start, goal = tuple(args.start), tuple(args.goal)
     clearance_values = (args.cell_size_m, args.footprint_radius_m, args.margin_m)
@@ -74,7 +78,9 @@ def main(argv=None) -> int:
         original_grid = grid
         if clearance_enabled:
             if any(value is None for value in clearance_values):
-                raise ValueError("cell size, footprint radius, and margin must be supplied together")
+                raise ValueError(
+                    "cell size, footprint radius, and margin must be supplied together"
+                )
             grid = inflate_obstacles(
                 GridCoordinates(grid, args.cell_size_m), args.footprint_radius_m, args.margin_m
             )
@@ -83,12 +89,20 @@ def main(argv=None) -> int:
             if args.plot.resolve() == args.map.resolve():
                 raise ValueError("plot output must differ from the input map")
             from algorithms.grid_plot import save_route_plot
+
             save_route_plot(args.plot, original_grid, grid, start, goal, route)
         if args.export is not None:
             from algorithms.grid_export import save_plan
+
             save_plan(
-                args.export, original_grid, grid, start, goal, route,
-                cell_size_m=args.cell_size_m, footprint_radius_m=args.footprint_radius_m,
+                args.export,
+                original_grid,
+                grid,
+                start,
+                goal,
+                route,
+                cell_size_m=args.cell_size_m,
+                footprint_radius_m=args.footprint_radius_m,
                 margin_m=args.margin_m,
             )
     except (OSError, ValueError, RuntimeError) as exc:

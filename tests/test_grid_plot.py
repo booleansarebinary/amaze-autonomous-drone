@@ -41,7 +41,9 @@ class GridPlotTests(unittest.TestCase):
         self.assertIn("Clearance exclusion", labels)
         self.assertEqual(len(axes.patches), len(planning.blocked))
         obstacle = next(patch for patch in axes.patches if patch.get_label() == "Obstacle")
-        excluded = next(patch for patch in axes.patches if patch.get_label() == "Clearance exclusion")
+        excluded = next(
+            patch for patch in axes.patches if patch.get_label() == "Clearance exclusion"
+        )
         self.assertNotEqual(obstacle.get_facecolor(), excluded.get_facecolor())
 
     def test_unreachable_map_keeps_endpoints_without_a_route_line(self):

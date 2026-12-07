@@ -38,8 +38,8 @@ HOME_ENTRY = (0.0, 0.254)
 CELL = 0.0254
 CLEARANCE = 0.15
 HEIGHT = 0.3
-SPEED = 0.3                   # [m/s] between waypoints
-TAKEOFF_LANDING_SPEED = 0.1   # [m/s]
+SPEED = 0.3  # [m/s] between waypoints
+TAKEOFF_LANDING_SPEED = 0.1  # [m/s]
 HOVER_S = 4.0
 URI = "radio://0/80/2M/E7E7E7E7E7"
 
@@ -115,8 +115,9 @@ def obstacle_checker(x, y, obstacles):
 def boundary_checker(x, y):
     """True if (x, y) is at least CLEARANCE inside AREA."""
     x_min, x_max, y_min, y_max = AREA
-    return (x_min + CLEARANCE <= x <= x_max - CLEARANCE
-            and y_min + CLEARANCE <= y <= y_max - CLEARANCE)
+    return (
+        x_min + CLEARANCE <= x <= x_max - CLEARANCE and y_min + CLEARANCE <= y <= y_max - CLEARANCE
+    )
 
 
 def is_blocked(cell, obstacles):
@@ -159,8 +160,12 @@ def astar(start, goal, obstacles, enforce_boundary_clearance=False):
     """Shortest up/down/left/right path between cells, or None."""
     width = math.floor((AREA[1] - AREA[0]) / CELL + 1e-12)
     height = math.floor((AREA[3] - AREA[2]) / CELL + 1e-12)
-    if not (0 <= start[0] <= width and 0 <= start[1] <= height
-            and 0 <= goal[0] <= width and 0 <= goal[1] <= height):
+    if not (
+        0 <= start[0] <= width
+        and 0 <= start[1] <= height
+        and 0 <= goal[0] <= width
+        and 0 <= goal[1] <= height
+    ):
         return None
     if enforce_boundary_clearance and not (
         boundary_checker(*to_meters(start)) and boundary_checker(*to_meters(goal))
@@ -185,8 +190,12 @@ def astar(start, goal, obstacles, enforce_boundary_clearance=False):
                 continue
             if is_blocked(nxt, obstacles):
                 continue
-            if not segment_has_clearance(to_meters(cell), to_meters(nxt), obstacles,
-                                         check_boundary=enforce_boundary_clearance):
+            if not segment_has_clearance(
+                to_meters(cell),
+                to_meters(nxt),
+                obstacles,
+                check_boundary=enforce_boundary_clearance,
+            ):
                 continue
             new_cost = cost[cell] + 1
             if new_cost < cost.get(nxt, float("inf")):
@@ -238,8 +247,7 @@ def plan(targets, obstacles, home_entry=None):
     if not targets:
         return [(HOME, [])]
     entry_cell = _validate_point_in_area(home_entry, "HOME_ENTRY")
-    if any(not math.isclose(a, b, abs_tol=1e-9)
-           for a, b in zip(to_meters(entry_cell), home_entry)):
+    if any(not math.isclose(a, b, abs_tol=1e-9) for a, b in zip(to_meters(entry_cell), home_entry)):
         raise ValueError("HOME_ENTRY must align to the configured grid")
     if not boundary_checker(*home_entry):
         raise ValueError("HOME_ENTRY must be inside the boundary clearance")
@@ -314,8 +322,13 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--target", type=float, nargs=2, action="append", metavar=("X", "Y"))
-    parser.add_argument("--obstacle", type=float, nargs=4, action="append",
-                        metavar=("X_MIN", "Y_MIN", "X_MAX", "Y_MAX"))
+    parser.add_argument(
+        "--obstacle",
+        type=float,
+        nargs=4,
+        action="append",
+        metavar=("X_MIN", "Y_MIN", "X_MAX", "Y_MAX"),
+    )
     parser.add_argument("--dry-run", action="store_true", help="print the route, do not fly")
     args = parser.parse_args()
 
