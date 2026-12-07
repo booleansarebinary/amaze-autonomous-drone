@@ -33,9 +33,9 @@ try:
 except ImportError:  # run as a script from inside algorithms/
     from console import say
 try:
-    from algorithms.battery import check_battery
+    from algorithms.preflight import URI, preflight
 except ImportError:  # run as a script from inside algorithms/
-    from battery import check_battery
+    from preflight import URI, preflight
 
 INCH = 0.0254  # [m]
 # Measured in inches; +y straight ahead from HOME, +x to the left.
@@ -66,7 +66,7 @@ HEIGHT = 0.25  # [m] about 10 in; keep under 1 ft
 SPEED = 0.3  # [m/s] between waypoints
 TAKEOFF_LANDING_SPEED = 0.1  # [m/s]
 HOVER_S = 4.0
-URI = "radio://0/80/2M/E7E7E7E7E7"
+DECKS = ("bcFlow2",)  # checked before takeoff
 
 
 # ----------------------------------------------------------------------------
@@ -334,10 +334,7 @@ def fly(legs):
     cflib.crtp.init_drivers()
     say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
-        say("Connected.")
-        if not int(scf.cf.param.get_value("deck.bcFlow2")):
-            raise SystemExit("Flow deck not detected. Reseat it and power-cycle the drone.")
-        check_battery(scf)
+        preflight(scf, DECKS)
         say("Finding position: keep the drone still on the floor...")
         reset_estimator(scf)  # makes the current spot (0, 0); waits until it settles
         scf.cf.platform.send_arming_request(True)
@@ -359,6 +356,7 @@ def fly(legs):
                     say(f"Hovering at {stop} for {HOVER_S:g} s")
                     time.sleep(HOVER_S)
             say("Home, landing")
+    say("Done.")
 
 
 def main():

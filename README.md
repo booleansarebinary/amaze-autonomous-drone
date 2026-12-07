@@ -7,6 +7,7 @@ The drone plans a route around known obstacles with A*, flies to each target, ho
 From the repository root:
 
     uv sync
+    uv run python dev_scripts/deck_check.py   # optional: check decks, floor and light
     uv run python main.py
     uv run python main.py --dry-run   # plan and print the route, no flight
 
