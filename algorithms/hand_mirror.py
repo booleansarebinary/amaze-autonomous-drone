@@ -20,6 +20,7 @@ Two safety rules sit on top of the hand following and don't change it:
 
 Press Ctrl-C to land and exit
 """
+
 import logging
 import statistics
 import sys
@@ -33,47 +34,47 @@ from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.positioning.motion_commander import MotionCommander
 from cflib.utils.multiranger import Multiranger
 
-URI = 'radio://0/80/2M'
+URI = "radio://0/80/2M"
 
 logging.basicConfig(level=logging.ERROR)
 
 # --- Tuning knobs ---
-TARGET_DISTANCE = 0.35   # (m) desired gap to hold from your hand on each axis
-DEADBAND = 0.03         # (m) ignore error smaller than this, to reduce jitter
-KP = 2.0                # proportional gain: velocity = KP * error
-KD = 1.5                # gain on how fast the gap is changing (hand speed relative to drone)
-MAX_VELOCITY = 0.5      # (m/s) clamp so it doesn't lurch
-LOOP_DT = 0.05          # (s) ~20 Hz control loop
+TARGET_DISTANCE = 0.35  # (m) desired gap to hold from your hand on each axis
+DEADBAND = 0.03  # (m) ignore error smaller than this, to reduce jitter
+KP = 2.0  # proportional gain: velocity = KP * error
+KD = 1.5  # gain on how fast the gap is changing (hand speed relative to drone)
+MAX_VELOCITY = 0.5  # (m/s) clamp so it doesn't lurch
+LOOP_DT = 0.05  # (s) ~20 Hz control loop
 MIN_DETECT_DISTANCE = 0.12  # (m) closer than this is sensor noise / prop guard
-MAX_DETECT_DISTANCE = 0.7   # (m) a new hand must appear within this to be picked up
-LOST_DISTANCE = 1.3         # (m) once locked on, keep following the hand out to this
-JUMP_REJECT = 0.3           # (m) a jump bigger than this in one tick means the hand left the beam
-FILTER_ALPHA = 0.5          # 0..1, weight of each new distance reading (higher = less smoothing)
-RATE_ALPHA = 0.3            # 0..1, weight of each new rate-of-change estimate
-MIN_HEIGHT = 0.2            # (m) never command a descent below this height
-KILL_HEIGHT = 3.5           # (m) above this, stop following and land
-SAFE_CLEARANCE = 0.35       # (m) don't move toward an obstacle closer than this
-LIVELINESS_WINDOW = 1.0     # (s) how much rate history to measure jitter over
-SWITCH_RATIO = 2.0          # another track must jitter this many times more to steal the target
-MIN_LIVELINESS = 0.0005     # (m/s)^2 rate variance below this is too still to be a hand
-TAKEOFF_HEIGHT = 0.5        # (m) hover height; leaves room for the paddle to push it down
+MAX_DETECT_DISTANCE = 0.7  # (m) a new hand must appear within this to be picked up
+LOST_DISTANCE = 1.3  # (m) once locked on, keep following the hand out to this
+JUMP_REJECT = 0.3  # (m) a jump bigger than this in one tick means the hand left the beam
+FILTER_ALPHA = 0.5  # 0..1, weight of each new distance reading (higher = less smoothing)
+RATE_ALPHA = 0.3  # 0..1, weight of each new rate-of-change estimate
+MIN_HEIGHT = 0.2  # (m) never command a descent below this height
+KILL_HEIGHT = 3.5  # (m) above this, stop following and land
+SAFE_CLEARANCE = 0.35  # (m) don't move toward an obstacle closer than this
+LIVELINESS_WINDOW = 1.0  # (s) how much rate history to measure jitter over
+SWITCH_RATIO = 2.0  # another track must jitter this many times more to steal the target
+MIN_LIVELINESS = 0.0005  # (m/s)^2 rate variance below this is too still to be a hand
+TAKEOFF_HEIGHT = 0.5  # (m) hover height; leaves room for the paddle to push it down
 # Fence for a 5 ft x 8 ft (1.52 m x 2.44 m) enclosure, launched in the middle
 # with the drone's front pointing along the 8 ft side. Each limit is half the
 # enclosure minus ~0.2 m for overshoot and the drone's own size.
-FENCE_FORWARD = 1.0         # (m) furthest it may go forward/back from takeoff (8 ft side)
-FENCE_SIDE = 0.55           # (m) furthest it may go left/right from takeoff (5 ft side)
-PADDLE_DISTANCE = 0.25      # (m) something this close above the top ranger is the paddle
-PADDLE_HOLD = 0.3           # (s) keep sinking through brief blank readings (close objects blink out)
-SINK_VELOCITY = 0.15        # (m/s) how fast the paddle pushes it down
+FENCE_FORWARD = 1.0  # (m) furthest it may go forward/back from takeoff (8 ft side)
+FENCE_SIDE = 0.55  # (m) furthest it may go left/right from takeoff (5 ft side)
+PADDLE_DISTANCE = 0.25  # (m) something this close above the top ranger is the paddle
+PADDLE_HOLD = 0.3  # (s) keep sinking through brief blank readings (close objects blink out)
+SINK_VELOCITY = 0.15  # (m/s) how fast the paddle pushes it down
 
 # Which axis each ranger drives, and the sign that makes "gap growing" mean
 # "move toward it". Positive x is forward, positive y is left, positive z is up.
 SENSOR_AXES = {
-    'front': ('x', 1.0),
-    'back': ('x', -1.0),
-    'left': ('y', 1.0),
-    'right': ('y', -1.0),
-    'up': ('z', 1.0),
+    "front": ("x", 1.0),
+    "back": ("x", -1.0),
+    "left": ("y", 1.0),
+    "right": ("y", -1.0),
+    "up": ("z", 1.0),
 }
 
 
@@ -88,7 +89,7 @@ class HandTrack:
 
     def __init__(self):
         self.distance = None  # filtered distance while locked, else None
-        self.rate = 0.0       # filtered d(distance)/dt, m/s
+        self.rate = 0.0  # filtered d(distance)/dt, m/s
         self.rates = deque(maxlen=max(2, round(LIVELINESS_WINDOW / LOOP_DT)))
 
     @property
@@ -171,7 +172,7 @@ class HandFollower:
         self.target = None  # name of the track being followed, or None
 
     def step(self, dt, front, left, up, height=None, back=None, right=None):
-        readings = {'front': front, 'back': back, 'left': left, 'right': right, 'up': up}
+        readings = {"front": front, "back": back, "left": left, "right": right, "up": up}
         for name, measured in readings.items():
             self.tracks[name].update(measured, dt)
         self.target = choose_target(self.tracks, self.target)
@@ -188,8 +189,11 @@ def choose_target(tracks, current):
     never followed. The current target is kept unless it is lost or another
     track is SWITCH_RATIO times livelier, so two similar tracks don't make it flip.
     """
-    lively = [name for name, track in tracks.items()
-              if track.locked and track.liveliness >= MIN_LIVELINESS]
+    lively = [
+        name
+        for name, track in tracks.items()
+        if track.locked and track.liveliness >= MIN_LIVELINESS
+    ]
     if not lively:
         return None
     best = max(lively, key=lambda name: tracks[name].liveliness)
@@ -212,11 +216,11 @@ def compute_velocities(tracks, target, front, left, height=None, back=None, righ
     MIN_HEIGHT. Too high is handled by landing (see KILL_HEIGHT in main).
     back/right are optional so the drone still works with only front/left/up.
     """
-    velocity = {'x': 0.0, 'y': 0.0, 'z': 0.0}
+    velocity = {"x": 0.0, "y": 0.0, "z": 0.0}
     if target is not None:
         axis, sign = SENSOR_AXES[target]
         velocity[axis] = track_velocity(tracks[target], sign)
-    vx, vy, vz = velocity['x'], velocity['y'], velocity['z']
+    vx, vy, vz = velocity["x"], velocity["y"], velocity["z"]
 
     # Don't descend below MIN_HEIGHT above whatever is below.
     if height is not None and height <= MIN_HEIGHT and vz < 0:
@@ -247,9 +251,9 @@ def apply_fence(vx, vy, position, origin):
 def start_position_log(scf):
     """Stream the Flow deck's x/y estimate in the background; returns a dict kept up to date."""
     state = {}
-    log = LogConfig(name='position', period_in_ms=50)
-    log.add_variable('stateEstimate.x', 'float')
-    log.add_variable('stateEstimate.y', 'float')
+    log = LogConfig(name="position", period_in_ms=50)
+    log.add_variable("stateEstimate.x", "float")
+    log.add_variable("stateEstimate.y", "float")
     log.data_received_cb.add_callback(lambda _ts, data, _conf: state.update(data))
     scf.cf.log.add_config(log)
     log.start()
@@ -276,7 +280,7 @@ def main(argv=None):
 
     cflib.crtp.init_drivers(enable_debug_driver=False)
 
-    cf = Crazyflie(rw_cache='./cache')
+    cf = Crazyflie(rw_cache="./cache")
     with SyncCrazyflie(uri, cf=cf) as scf:
         scf.cf.platform.send_arming_request(True)
         time.sleep(1.0)
@@ -293,7 +297,7 @@ def main(argv=None):
                 last_vz = 0.0
                 last_time = time.time()
                 last_paddle = float("-inf")  # time the paddle was last seen
-                origin = (state.get('stateEstimate.x', 0.0), state.get('stateEstimate.y', 0.0))
+                origin = (state.get("stateEstimate.x", 0.0), state.get("stateEstimate.y", 0.0))
                 try:
                     while True:
                         now = time.time()
@@ -302,8 +306,10 @@ def main(argv=None):
                         # the integrated setpoint in case it reads None.
                         height = multi_ranger.down
                         commanded_z += last_vz * dt
-                        if (height is not None and height > KILL_HEIGHT) or commanded_z > KILL_HEIGHT:
-                            print('Above %.1f m, landing...' % KILL_HEIGHT)
+                        if (
+                            height is not None and height > KILL_HEIGHT
+                        ) or commanded_z > KILL_HEIGHT:
+                            print("Above %.1f m, landing..." % KILL_HEIGHT)
                             break
                         vx, vy, vz = follower.step(
                             dt,
@@ -320,7 +326,10 @@ def main(argv=None):
                             last_paddle = now
                         if now - last_paddle < PADDLE_HOLD:
                             vz = -SINK_VELOCITY
-                        position = (state.get('stateEstimate.x', origin[0]), state.get('stateEstimate.y', origin[1]))
+                        position = (
+                            state.get("stateEstimate.x", origin[0]),
+                            state.get("stateEstimate.y", origin[1]),
+                        )
                         vx, vy = apply_fence(vx, vy, position, origin)
                         vz = limit_climb_rate(vz, commanded_z)
                         motion_commander.start_linear_motion(vx, vy, vz)
@@ -328,11 +337,11 @@ def main(argv=None):
                         time.sleep(LOOP_DT)
 
                 except KeyboardInterrupt:
-                    print('Landing...')
+                    print("Landing...")
 
-        print('Demo terminated!')
+        print("Demo terminated!")
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())
