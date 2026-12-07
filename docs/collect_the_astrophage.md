@@ -1,4 +1,4 @@
-# Mission 3: Collect the Astrophage
+# Mission 1: Collect the Astrophage
 
 ## Mission
 

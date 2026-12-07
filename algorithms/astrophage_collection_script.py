@@ -26,6 +26,11 @@ import heapq
 import math
 import time
 
+try:
+    from algorithms.console import say
+except ImportError:  # run as a script from inside algorithms/
+    from console import say
+
 TARGETS = [(-1.143, 0.6096), (-1.143, 1.651), (0.0, 1.7526)]
 # Each obstacle is (x_min, y_min, x_max, y_max).
 OBSTACLES = [
@@ -290,12 +295,12 @@ def fly(legs):
     from cflib.utils.reset_estimator import reset_estimator
 
     cflib.crtp.init_drivers()
-    print(f"Connecting to {URI} ...")
+    say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
-        print("Connected.")
+        say("Connected.")
         if not int(scf.cf.param.get_value("deck.bcFlow2")):
             raise SystemExit("Flow deck not detected. Reseat it and power-cycle the drone.")
-        print("Finding position: keep the drone still on the floor...")
+        say("Finding position: keep the drone still on the floor...")
         reset_estimator(scf)  # makes the current spot (0, 0); waits until it settles
         scf.cf.platform.send_arming_request(True)
         time.sleep(1.0)
@@ -312,9 +317,9 @@ def fly(legs):
                     # Facing -x: the drone's forward is map -x, its left map +y.
                     pc.go_to(-x, y, velocity=SPEED)
                 if i < len(legs) - 1:
-                    print(f"Hovering at {stop} for {HOVER_S:g} s")
+                    say(f"Hovering at {stop} for {HOVER_S:g} s")
                     time.sleep(HOVER_S)
-            print("Home, landing")
+            say("Home, landing")
 
 
 def main():
@@ -338,7 +343,7 @@ def main():
 
     for stop, waypoints in legs:
         route = " -> ".join(f"({x:.2f}, {y:.2f})" for x, y in waypoints)
-        print(f"To {stop}: {route}")
+        say(f"To {stop}: {route}")
     if not args.dry_run:
         fly(legs)
 
