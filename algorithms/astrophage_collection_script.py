@@ -33,9 +33,9 @@ try:
 except ImportError:  # run as a script from inside algorithms/
     from console import say
 try:
-    from algorithms.preflight import URI, preflight
+    from algorithms.preflight import URI, preflight, recover_if_locked
 except ImportError:  # run as a script from inside algorithms/
-    from preflight import URI, preflight
+    from preflight import URI, preflight, recover_if_locked
 
 INCH = 0.0254  # [m]
 # Measured in inches; +y straight ahead from HOME, +x to the left.
@@ -332,6 +332,7 @@ def fly(legs):
     from cflib.utils.reset_estimator import reset_estimator
 
     cflib.crtp.init_drivers()
+    recover_if_locked()
     say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         preflight(scf, DECKS)
