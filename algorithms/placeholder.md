@@ -1,2 +1,0 @@
-I shall dominate
-fart
