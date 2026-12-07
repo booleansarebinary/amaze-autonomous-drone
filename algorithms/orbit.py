@@ -18,6 +18,11 @@ from collections import deque
 from contextlib import contextmanager
 from queue import Empty, Queue
 
+try:
+    from algorithms.console import say
+except ImportError:  # run as a script from inside algorithms/
+    from console import say
+
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
@@ -97,7 +102,7 @@ def wait_for_position_estimate(
                     raise RuntimeError(f"Invalid estimator variance: {variable}={value}")
                 history.append(value)
             if all(len(h) == h.maxlen and max(h) - min(h) < threshold for h in histories):
-                print("Position estimate converged.")
+                say("Position estimate converged.")
                 return True
 
 
@@ -196,7 +201,7 @@ def main():
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         cf = scf.cf
 
-        print("Resetting estimator...")
+        say("Resetting estimator...")
         reset_estimator(scf)
 
         home_x, home_y, home_z = read_position(scf)
@@ -211,10 +216,10 @@ def main():
             arming.send_arming_request(True)
             time.sleep(1.0)
 
-            print("Taking off...")
+            say("Taking off...")
             ramp_to_height(cf, home_x, home_y, ORBIT_HEIGHT, duration=2.0, start_z=home_z)
 
-            print("Flying to orbit start point...")
+            say("Flying to orbit start point...")
             fly_to_point(
                 cf,
                 home_x,
@@ -226,13 +231,13 @@ def main():
                 duration=3.0,
             )
 
-            print(
+            say(
                 f"Orbiting object at ({OBJECT_X}, {OBJECT_Y}) "
                 f"with radius {ORBIT_RADIUS} m for {NUM_LAPS} laps..."
             )
             orbit(cf)
 
-            print("Returning to landing point...")
+            say("Returning to landing point...")
             theta = 2 * math.pi * NUM_LAPS
             end_x = OBJECT_X + ORBIT_RADIUS * math.cos(theta)
             end_y = OBJECT_Y + ORBIT_RADIUS * math.sin(theta)
@@ -247,7 +252,7 @@ def main():
                 duration=3.0,
             )
 
-            print("Landing...")
+            say("Landing...")
             ramp_down(cf, home_x, home_y, ORBIT_HEIGHT, duration=2.0, target_z=home_z)
         finally:
             # Stop while the radio link is still open, even on Ctrl-C/errors.
@@ -256,12 +261,12 @@ def main():
                 time.sleep(0.1)
             finally:
                 arming.send_arming_request(False)
-        print("Done.")
+        say("Done.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print("\nEmergency stop triggered by user.")
+        say("Emergency stop triggered by user.")
         sys.exit(1)
