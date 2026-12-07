@@ -41,15 +41,21 @@ import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.crazyflie.log import LogConfig
-from cflib.utils import uri_helper
 from cflib.utils.power_switch import PowerSwitch
 
 from orbit import reset_estimator  # same estimator setup that works in orbit.py
 
+try:
+    from algorithms.console import error, say, warn
+    from algorithms.preflight import URI, preflight
+except ImportError:  # run as a script from inside algorithms/
+    from console import error, say, warn
+    from preflight import URI, preflight
+
 # ---------------------------------------------------------------------
 # CONFIG - edit these for your setup
 # ---------------------------------------------------------------------
-URI = uri_helper.uri_from_env(default="radio://0/80/2M/E7E7E7E7E7")
+DECKS = ("bcFlow2", "bcMultiranger")  # checked before takeoff
 
 FLIGHT_HEIGHT = 1.37  # meters (~4.5 ft), altitude above ground
 TAKEOFF_DURATION = 3.0  # seconds to climb to FLIGHT_HEIGHT
@@ -94,6 +100,7 @@ OBJECT_RADIUS = 0.15  # m, the sphere is ~1 ft across
 K_RADIAL = 0.8  # (m/s)/m, slows the approach as the object gets close
 ORBIT_SPEED = 0.15  # m/s along the circle
 ORBIT_LAPS = 1
+ORBIT_SETTLE = 1.5  # s to hold the last orbit point so the drone catches up before landing
 SEARCH_YAW_RATE = 30  # deg/s, spin rate during the one-off scan
 CONTROL_HZ = 10
 ORBIT_HZ = 20  # position setpoint rate while orbiting
@@ -230,7 +237,7 @@ def emergency_stop(cf):
     cf.supervisor.send_emergency_stop()
     for _ in range(3):
         cf.commander.send_stop_setpoint()
-    print("\n*** EMERGENCY STOP -- motors cut ***")
+    error("EMERGENCY STOP -- motors cut")
 
 
 def start_kill_switch(cf):
@@ -240,8 +247,8 @@ def start_kill_switch(cf):
     Returns a function that stops watching and restores the terminal.
     """
     if not sys.stdin.isatty():
-        print(
-            "WARNING: no interactive terminal -- the x kill switch is OFF. "
+        warn(
+            "no interactive terminal -- the x kill switch is OFF. "
             "Run this from a real terminal to enable it."
         )
         return lambda: None
@@ -259,7 +266,7 @@ def start_kill_switch(cf):
                 return
 
     threading.Thread(target=watch, daemon=True).start()
-    print("Kill switch armed: press x to cut the motors.")
+    say("Kill switch armed: press x to cut the motors.")
 
     def stop():
         done.set()
@@ -306,7 +313,7 @@ def print_pose(tag):
     def f(v):
         return "None" if v is None else f"{v:+.2f}"
 
-    print(f"{tag}: x={f(_latest_x)} y={f(_latest_y)} z={f(_latest_z)} battery={f(_latest_vbat)} V")
+    say(f"x={f(_latest_x)} y={f(_latest_y)} z={f(_latest_z)} battery={f(_latest_vbat)} V", tag)
 
 
 def takeoff(cf, target_z, duration=2.0, hz=CONTROL_HZ):
@@ -365,7 +372,7 @@ def wait_until_airborne(cf, hz=CONTROL_HZ):
         else:
             settled_steps = 0
         time.sleep(1.0 / hz)
-    print(f"Never reached {FLIGHT_HEIGHT} m (z={_latest_z}).")
+    warn(f"Never reached {FLIGHT_HEIGHT} m (z={_latest_z}).")
     return False
 
 
@@ -380,17 +387,15 @@ def fly_forward(cf, hz=CONTROL_HZ):
         travelled = math.hypot((_latest_x or 0.0) - x0, (_latest_y or 0.0) - y0)
         front, left, right = valid_range("front"), valid_range("left"), valid_range("right")
         if i % 5 == 0:
-            print(
-                f"forward: travelled={travelled:.2f} m, front={front}, left={left}, right={right}"
-            )
+            say(f"forward: travelled={travelled:.2f} m, front={front}, left={left}, right={right}")
         if travelled >= FORWARD_DISTANCE:
             break
         if front is not None and front <= FRONT_CLEARANCE:
-            print(f"something {front:.2f} m ahead -- stopping the forward leg early")
+            say(f"something {front:.2f} m ahead -- stopping the forward leg early")
             break
         side = min((r for r in (left, right) if r is not None), default=None)
         if side is not None and side <= SIDE_CLEARANCE:
-            print(f"something {side:.2f} m to the side -- stopping the forward leg early")
+            say(f"something {side:.2f} m to the side -- stopping the forward leg early")
             break
         send_hover(cf, FORWARD_SPEED, 0.0, 0.0, FLIGHT_HEIGHT)
         time.sleep(1.0 / hz)
@@ -410,7 +415,7 @@ def approach_object(cf, hz=CONTROL_HZ):
     for i in range(int(APPROACH_TIMEOUT * hz)):
         front = valid_range("front")
         if i % 5 == 0:
-            print(f"approach: front={front}")
+            say(f"approach: front={front}")
         if front is None:
             lost += 1
             if lost >= LOST_TIME * hz:
@@ -485,11 +490,11 @@ def find_object(cf, hz=CONTROL_HZ):
     Never moves anywhere, only rotates in place.
     """
     start_heading = _latest_yaw or 0.0
-    print("looking straight ahead first...")
+    say("looking straight ahead first...")
     result = aim_sweep(cf, start_heading, SCAN_MAX_RANGE, hz)
 
     if result is None:
-        print("nothing ahead -- scanning all around")
+        say("nothing ahead -- scanning all around")
         best = None  # (range, heading that faces it, sensor)
         for _ in range(int(SCAN_ANGLE / SEARCH_YAW_RATE * hz)):
             for k in SENSOR_DIRECTIONS:
@@ -499,10 +504,10 @@ def find_object(cf, hz=CONTROL_HZ):
             send_hover(cf, 0.0, 0.0, SEARCH_YAW_RATE, FLIGHT_HEIGHT)
             time.sleep(1.0 / hz)
         if best is None:
-            print(f"scan: nothing within {SCAN_MAX_RANGE} m")
+            say(f"scan: nothing within {SCAN_MAX_RANGE} m")
             return False
         r, heading, k = best
-        print(f"scan: closest thing {r:.2f} m on the {k} sensor -- aiming at it")
+        say(f"scan: closest thing {r:.2f} m on the {k} sensor -- aiming at it")
         result = aim_sweep(cf, heading, r + 0.3, hz)
         if result is None:
             return False
@@ -513,7 +518,7 @@ def find_object(cf, hz=CONTROL_HZ):
     heading, r = refined or result
     turn_to(cf, heading, hz)
     front = valid_range("front")
-    print(f"aimed at heading {heading:.0f} deg, object {r:.2f} m away, front now={front}")
+    say(f"aimed at heading {heading:.0f} deg, object {r:.2f} m away, front now={front}")
     return front is not None
 
 
@@ -536,7 +541,7 @@ def locate_object(cf, hz=CONTROL_HZ):
     heading = math.radians(_latest_yaw)
     cx = _latest_x + dist * math.cos(heading)
     cy = _latest_y + dist * math.sin(heading)
-    print(f"object centre at x={cx:+.2f} y={cy:+.2f} ({dist:.2f} m away, {len(readings)} readings)")
+    say(f"object centre at x={cx:+.2f} y={cy:+.2f} ({dist:.2f} m away, {len(readings)} readings)")
     return cx, cy
 
 
@@ -569,7 +574,7 @@ def orbit(cf, center):
     start = math.atan2(_latest_y - cy, _latest_x - cx)
     period = 2 * math.pi * radius / ORBIT_SPEED
     steps = int(period * ORBIT_LAPS * ORBIT_HZ)
-    print(f"orbiting: radius={radius:.2f} m, {period:.0f} s per lap")
+    say(f"orbiting: radius={radius:.2f} m, {period:.0f} s per lap")
     nominal = radius
     last_widen = -10 * ORBIT_HZ
     for i in range(steps + 1):
@@ -585,7 +590,7 @@ def orbit(cf, center):
         if confirmed_close("front", SAFETY_DISTANCE) and i - last_widen >= ORBIT_HZ:
             radius = min(radius + ORBIT_BACKOFF, nominal + ORBIT_MAX_EXTRA)
             last_widen = i
-            print(f"object too close ({front:.2f} m) -- backing out to radius {radius:.2f} m")
+            warn(f"object too close ({front:.2f} m) -- backing out to radius {radius:.2f} m")
         # ...then ease back in to the normal orbit distance once it's clear.
         elif radius > nominal and i - last_widen >= ORBIT_RETURN_DELAY * ORBIT_HZ:
             radius = max(nominal, radius - ORBIT_RETURN_SPEED / ORBIT_HZ)
@@ -602,10 +607,16 @@ def orbit(cf, center):
 
         if i % ORBIT_HZ == 0:
             front_txt = "none" if front is None else f"{front:.2f} m"
-            print(
+            say(
                 f"orbit: {math.degrees(theta - start):3.0f} deg, front={front_txt}, "
                 f"centre=({cx:+.2f}, {cy:+.2f}), z={_latest_z:.2f} m, battery={_latest_vbat} V"
             )
+        time.sleep(1.0 / ORBIT_HZ)
+
+    # The drone runs a little behind the moving setpoint; hold the end point
+    # so it finishes the circle instead of landing short of it.
+    for _ in range(int(ORBIT_SETTLE * ORBIT_HZ)):
+        send_position(cf, x, y, FLIGHT_HEIGHT, yaw)
         time.sleep(1.0 / ORBIT_HZ)
 
 
@@ -619,13 +630,13 @@ def recover_if_locked():
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         sup = scf.cf.supervisor
         if sup.is_crashed:
-            print("Drone reports a crash -- sending crash recovery request.")
+            warn("Drone reports a crash -- sending crash recovery request.")
             sup.send_crash_recovery_request()
             time.sleep(0.5)
         locked = sup.is_locked
 
     if locked:
-        print("Drone is locked from the previous run -- rebooting it over the radio...")
+        warn("Drone is locked from the previous run -- rebooting it over the radio...")
         PowerSwitch(URI).stm_power_cycle()
         time.sleep(4.0)  # give the firmware time to boot and the decks to init
 
@@ -636,50 +647,48 @@ def main():
 
     recover_if_locked()
 
+    say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         cf = scf.cf
         cf.connection_lost.add_callback(lambda uri, msg: _link_lost.set())
 
-        # Hover setpoints need a Flow deck to measure speed and height.
-        if cf.param.get_value("deck.bcFlow2") != "1":
-            print("No Flow deck detected -- the drone can't hover without it.")
-            return
+        # Hover setpoints need a Flow deck to measure speed and height; the
+        # Multi-ranger finds the object.
+        preflight(scf, DECKS)
 
         # Selects the Kalman estimator and waits until it has converged.
         # Only wait on height: x/y is relative to wherever we start, and on the
         # ground the flow sensor is too close to the floor for x/y variance to
         # settle, so waiting on it just times out.
-        print("Resetting estimator...")
+        say("Resetting estimator...")
         reset_estimator(scf, variables=("kalman.varPZ",))
 
         # Optical-flow quality check: hover/velocity control relies on this.
         squal = read_squal(scf)
-        print(f"Flow surface quality (motion.squal): {squal}")
+        say(f"Flow surface quality (motion.squal): {squal}")
         if squal is not None and squal < MIN_SQUAL:
-            print(
+            error(
                 f"NOT TAKING OFF: flow camera quality {squal} < {MIN_SQUAL}. It can't see "
                 "the floor, so the drone can't hold position and will fly off. Check the "
                 "Flow deck lens is clean/unblocked and the deck is seated firmly."
             )
             return
 
-        print("Starting range sensor logging...")
+        say("Starting range sensor logging...")
         log_config = start_range_logging(scf)
         battery_log = start_battery_logging(scf)
         time.sleep(1.0)  # let a few readings come in
-
-        print(f"Battery: {_latest_vbat} V")
 
         # Ground check: sitting still, the position estimate shouldn't move.
         x0, y0 = _latest_x, _latest_y
         time.sleep(GROUND_CHECK_TIME)
         if None not in (x0, y0, _latest_x, _latest_y):
             drift = math.hypot(_latest_x - x0, _latest_y - y0)
-            print(
+            say(
                 f"Ground drift check: {drift:.2f} m in {GROUND_CHECK_TIME:.0f} s while sitting still"
             )
             if drift > GROUND_DRIFT_LIMIT:
-                print(
+                error(
                     "NOT TAKING OFF: the position estimate is drifting while the drone is "
                     "sitting still, so its velocity estimate is wrong and it would fly off. "
                     "Usually the Flow deck camera isn't working -- check it, then retry."
@@ -695,28 +704,28 @@ def main():
             arming.send_arming_request(True)
             time.sleep(1.0)
 
-            print("Taking off...")
+            say("Taking off...")
             _crash_watch = True
             takeoff(cf, FLIGHT_HEIGHT, TAKEOFF_DURATION)
 
             # Don't start looking for the object until we're actually up.
             found = False
             if not wait_until_airborne(cf):
-                print("Couldn't reach altitude -- landing.")
+                say("Couldn't reach altitude -- landing.")
             else:
                 _altitude_watch = True  # from here on, sinking aborts the mission
-                print(f"At altitude -- flying forward {FORWARD_DISTANCE} m...")
+                say(f"At altitude -- flying forward {FORWARD_DISTANCE} m...")
                 fly_forward(cf)
-                print("Scanning for the object...")
+                say("Scanning for the object...")
                 if find_object(cf):
-                    print("Object found -- approaching to orbit distance...")
+                    say("Object found -- approaching to orbit distance...")
                     found = approach_object(cf)
                     if not found:
-                        print("Lost the object while approaching.")
+                        say("Lost the object while approaching.")
 
             center = locate_object(cf) if found else None
             if center is None:
-                print("No object found nearby -- landing.")
+                say("No object found nearby -- landing.")
             else:
                 orbit(cf, center)
         except KeyboardInterrupt:
@@ -724,20 +733,20 @@ def main():
             # emergency and locks until reboot. Land first instead.
             # (Press Ctrl-C again during landing to cut motors immediately.)
             interrupted = True
-            print("\nCtrl-C -- landing (Ctrl-C again to cut motors)...")
+            say("Ctrl+C -- landing (Ctrl+C again to cut motors).")
         except Crashed:
-            print(
+            error(
                 f"CRASH: the drone fell (z={_latest_z:.2f} m after reaching {_peak_z:.2f} m) "
                 "-- stopping motors."
             )
         except LinkLost:
-            print(
+            error(
                 "RADIO LINK LOST -- the drone can't hear us any more. Its own "
                 "safety timeout will cut the motors in ~2 s. Move the radio "
                 "closer / away from WiFi, or try another channel."
             )
         except AltitudeLost:
-            print(
+            error(
                 f"LOST ALTITUDE: z={_latest_z:.2f} m (wanted {FLIGHT_HEIGHT} m), "
                 f"battery={_latest_vbat} V -- landing."
             )
@@ -753,7 +762,7 @@ def main():
             _crash_watch = False
             try:
                 if not _estop.is_set() and not _link_lost.is_set() and not crashed:
-                    print("Landing...")
+                    say("Landing...")
                     land(cf, FLIGHT_HEIGHT, TAKEOFF_DURATION)
             except (EmergencyStop, LinkLost):
                 pass  # x pressed / radio dropped during landing
@@ -769,12 +778,12 @@ def main():
 
         if interrupted:
             raise KeyboardInterrupt
-        print("Done.")
+        say("Done.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print("\nEmergency stop triggered by user.")
+        say("Ctrl+C -- stopped.")
         sys.exit(1)

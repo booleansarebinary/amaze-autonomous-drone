@@ -1,6 +1,7 @@
 # Mission 3: Orbit Adrian
 
-The drone flies a circle around a fixed point, using the Flow deck position estimate.
+The drone climbs to about 4.5 ft, flies about 2 ft forward, finds the object
+with the Multi-ranger, flies up to it and orbits it, then lands.
 
 ## Run
 
@@ -10,8 +11,9 @@ From the repository root:
     uv run python dev_scripts/deck_check.py   # optional: check decks, floor and light
     uv run python main.py
 
-main.py runs algorithms/orbit.py. Output from every mission uses the same
-format, from algorithms/console.py.
+main.py runs algorithms/orbit_reactive.py. Output from every mission uses the
+same format, from algorithms/console.py. Press x to cut the motors at once,
+Ctrl+C to land.
 
 ## Docker
 
