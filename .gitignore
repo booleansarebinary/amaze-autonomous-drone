@@ -218,3 +218,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local files (see docs/repo_layout.md)
+cache/
+.DS_Store
+node_modules/

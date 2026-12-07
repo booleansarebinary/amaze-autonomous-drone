@@ -7,3 +7,7 @@ requires-python = ">=3.10"
 dependencies = [
     "cflib>=0.1.33",
 ]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["old", "openmct-tutorial"]
