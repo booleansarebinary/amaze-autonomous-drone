@@ -26,9 +26,9 @@ README.md            what the mission is, how to run it, how to test it
 docs/<mission>.md    one outline doc for the mission
 main.py              runs the mission: uv run python main.py
 algorithms/          the mission's flight code; console.py (output format) and
-                     battery.py (battery check) are shared
+                     preflight.py (radio address, deck and battery checks) are shared
 tests/               unit tests, test_<module>.py
-dev_scripts/         helper scripts that are not part of a flight
+dev_scripts/         helper scripts that are not part of a flight; deck_check.py is shared
 old/                 earlier versions, scratch scripts, logs, old docs
 pyproject.toml       Python project (uv); uv.lock and .python-version go with it
 Dockerfile           dev environment; docker-compose.yml and .dockerignore go with it
@@ -86,6 +86,14 @@ Dockerfile             dev environment; docker-compose.yml also runs the two web
     Linux; on Mac and Windows fly from the host with uv.
 13. Machine-specific IDE files are not tracked. `.idea/` is ignored except
     shared run configurations (`.idea/runConfigurations/`, `.run/`).
-14. Every mission calls `check_battery(scf)` from `algorithms/battery.py` right
-    after connecting. It prints the voltage and warns below 3.7 V. It only
-    warns; it never stops a takeoff. The file is the same on every branch.
+14. Every mission prints "Connecting to ..." and then calls
+    `preflight(scf, DECKS)` from `algorithms/preflight.py` right after
+    connecting. It checks each deck the mission needs (a missing deck stops it
+    before takeoff) and reads the battery (below 3.7 V it warns; it never stops
+    a takeoff). The radio address is `URI` in the same file; set `CFLIB_URI`
+    to fly another drone. The file is the same on every branch.
+15. Every mission prints "Done." when it has landed, and "Ctrl+C -- ..." when
+    stopped by Ctrl+C.
+16. `dev_scripts/deck_check.py` is on every mission branch:
+    `uv run python dev_scripts/deck_check.py` checks the decks, the floor and
+    the light with the motors off.

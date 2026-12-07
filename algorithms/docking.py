@@ -14,15 +14,18 @@ import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.positioning.motion_commander import MotionCommander
-from cflib.utils import uri_helper
 
 try:
-    from algorithms.battery import check_battery
+    from algorithms.console import say
 except ImportError:  # run as a script from inside algorithms/
-    from battery import check_battery
+    from console import say
+try:
+    from algorithms.preflight import URI, preflight
+except ImportError:  # run as a script from inside algorithms/
+    from preflight import URI, preflight
 
 
-URI = uri_helper.uri_from_env(default="radio://0/80/2M/E7E7E7E7E7")
+DECKS = ("bcFlow2",)  # checked before takeoff
 # In meters
 HEIGHT = 0.4
 # In m/s
@@ -127,10 +130,9 @@ def dock(angles: list[float], distances: list[float]) -> None:
             raise ValueError("Distances must all be a positive, finite number of meters.")
 
     cflib.crtp.init_drivers()
+    say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
-        if int(scf.cf.param.get_value("deck.bcFlow2")) != 1:
-            raise RuntimeError("Flow deck v2 not detected, flight aborted.")
-        check_battery(scf)
+        preflight(scf, DECKS)
 
         scf.cf.supervisor.send_arming_request(True)
         time.sleep(1.0)
@@ -158,3 +160,4 @@ def dock(angles: list[float], distances: list[float]) -> None:
                 elif angles[i] < 0:
                     mc.turn_left(-angles[i])
             time.sleep(0.5)
+    say("Done.")

@@ -7,6 +7,7 @@ A guessing game: someone guesses the angle and distance to the dock, the drone f
 From the repository root:
 
     uv sync
+    uv run python dev_scripts/deck_check.py   # optional: check decks, floor and light
     uv run python main.py
 
 main.py runs algorithms/docking_input.py. Output from every mission uses the same
