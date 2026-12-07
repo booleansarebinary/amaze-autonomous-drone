@@ -9,7 +9,7 @@ any code does.
 | Branch | What it is |
 | --- | --- |
 | main | Shared starting point |
-| mission1_orbit_tau_ceti | Mission 1: orbit Tau Ceti |
+| mission1_orbit_adrian | Mission 1: orbit Adrian |
 | mission2_rocky_and_ryland_rendezvous | Mission 2: Rocky and Ryland rendezvous (hand mirror) |
 | mission3_collect_the_astrophage | Mission 3: collect the astrophage |
 | mission4_zip_through_the_galaxy | Mission 4: zip through the galaxy (maze) |
