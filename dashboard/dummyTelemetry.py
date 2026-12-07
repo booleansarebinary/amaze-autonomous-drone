@@ -19,10 +19,7 @@ async def handle_client(websocket):
     """
     connected_clients.add(websocket)
 
-    print(
-        "Dashboard connected. "
-        f"Clients: {len(connected_clients)}"
-    )
+    print(f"Dashboard connected. Clients: {len(connected_clients)}")
 
     try:
         await websocket.wait_closed()
@@ -30,10 +27,7 @@ async def handle_client(websocket):
     finally:
         connected_clients.discard(websocket)
 
-        print(
-            "Dashboard disconnected. "
-            f"Clients: {len(connected_clients)}"
-        )
+        print(f"Dashboard disconnected. Clients: {len(connected_clients)}")
 
 
 def generate_dummy_telemetry(elapsed_seconds):
@@ -41,23 +35,13 @@ def generate_dummy_telemetry(elapsed_seconds):
     Generate simulated Crazyflie values using the same JSON format
     as the real telemetry program.
     """
-    battery_voltage = max(
-        3.2,
-        4.2 - elapsed_seconds * 0.0005
-    )
+    battery_voltage = max(3.2, 4.2 - elapsed_seconds * 0.0005)
 
-    roll = (
-        math.sin(elapsed_seconds * 1.2) * 12
-        + math.sin(elapsed_seconds * 3.1) * 1.5
-    )
+    roll = math.sin(elapsed_seconds * 1.2) * 12 + math.sin(elapsed_seconds * 3.1) * 1.5
 
-    pitch = (
-        math.sin(elapsed_seconds * 0.8 + 1.0) * 8
-    )
+    pitch = math.sin(elapsed_seconds * 0.8 + 1.0) * 8
 
-    yaw = (
-        elapsed_seconds * 15
-    ) % 360
+    yaw = (elapsed_seconds * 15) % 360
 
     telemetry = {
         "utc": int(time.time() * 1000),
@@ -66,8 +50,8 @@ def generate_dummy_telemetry(elapsed_seconds):
             "drone.battery.voltage": battery_voltage,
             "drone.attitude.roll": roll,
             "drone.attitude.pitch": pitch,
-            "drone.attitude.yaw": yaw
-        }
+            "drone.attitude.yaw": yaw,
+        },
     }
 
     return telemetry
@@ -88,11 +72,8 @@ async def broadcast_dummy_telemetry():
 
         if connected_clients:
             await asyncio.gather(
-                *[
-                    client.send(message)
-                    for client in list(connected_clients)
-                ],
-                return_exceptions=True
+                *[client.send(message) for client in list(connected_clients)],
+                return_exceptions=True,
             )
 
         # Print approximately once per second instead of ten times per second.
@@ -105,19 +86,12 @@ async def broadcast_dummy_telemetry():
 
 
 async def run_websocket_server():
-    print(
-        "Dummy telemetry server running at "
-        f"ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}"
-    )
+    print(f"Dummy telemetry server running at ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}")
 
     print("No Crazyflie connection required.")
     print("Press Ctrl+C to stop.")
 
-    async with serve(
-        handle_client,
-        WEBSOCKET_HOST,
-        WEBSOCKET_PORT
-    ):
+    async with serve(handle_client, WEBSOCKET_HOST, WEBSOCKET_PORT):
         await broadcast_dummy_telemetry()
 
 

@@ -30,10 +30,7 @@ async def handle_client(websocket) -> None:
 def generate_dummy_telemetry(elapsed_seconds: float) -> dict:
     """Generate the same JSON format as the real Crazyflie bridge."""
     battery_voltage = max(3.0, 4.2 - elapsed_seconds * 0.0005)
-    roll = (
-        math.sin(elapsed_seconds * 1.2) * 12
-        - math.sin(elapsed_seconds * 3.1) * 1.5
-    )
+    roll = math.sin(elapsed_seconds * 1.2) * 12 - math.sin(elapsed_seconds * 3.1) * 1.5
     pitch = math.sin(elapsed_seconds * 0.8 + 1.0) * 8
     yaw = (elapsed_seconds * 15) % 360
 
@@ -77,8 +74,7 @@ async def broadcast_dummy_telemetry() -> None:
 
 async def run_websocket_server() -> None:
     print(
-        "Dummy telemetry server running at "
-        f"ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}",
+        f"Dummy telemetry server running at ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}",
     )
     print("No Crazyflie connection required.")
     print("Press Ctrl+C to stop.")

@@ -20,6 +20,7 @@ telemetry_queue = queue.Queue(maxsize=1)
 
 connected_clients = set()
 
+
 def save_latest_telemetry(message):
     try:
         telemetry_queue.put_nowait(message)
@@ -32,6 +33,7 @@ def save_latest_telemetry(message):
 
         telemetry_queue.put_nowait(message)
 
+
 def collect_telemetry():
     """
     Connect to the Crazyflie and collect telemetry continuously.
@@ -41,10 +43,7 @@ def collect_telemetry():
     """
     cflib.crtp.init_drivers()
 
-    log_config = LogConfig(
-        name="Telemetry",
-        period_in_ms=100
-    )
+    log_config = LogConfig(name="Telemetry", period_in_ms=100)
 
     log_config.add_variable("pm.vbat", "float")
     log_config.add_variable("stabilizer.roll", "float")
@@ -54,10 +53,7 @@ def collect_telemetry():
     print(f"Connecting to Crazyflie at {URI}...")
 
     try:
-        with SyncCrazyflie(
-            URI,
-            cf=Crazyflie(rw_cache="./cache")
-        ) as scf:
+        with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
             print("Crazyflie connected!")
 
             with SyncLogger(scf, log_config) as logger:
@@ -69,8 +65,8 @@ def collect_telemetry():
                             "drone.battery.voltage": data["pm.vbat"],
                             "drone.attitude.roll": data["stabilizer.roll"],
                             "drone.attitude.pitch": data["stabilizer.pitch"],
-                            "drone.attitude.yaw": data["stabilizer.yaw"]
-                        }
+                            "drone.attitude.yaw": data["stabilizer.yaw"],
+                        },
                     }
 
                     message = json.dumps(telemetry)
@@ -88,10 +84,7 @@ async def handle_client(websocket):
     """
     connected_clients.add(websocket)
 
-    print(
-        "Dashboard connected. "
-        f"Clients: {len(connected_clients)}"
-    )
+    print(f"Dashboard connected. Clients: {len(connected_clients)}")
 
     try:
         await websocket.wait_closed()
@@ -99,10 +92,8 @@ async def handle_client(websocket):
     finally:
         connected_clients.discard(websocket)
 
-        print(
-            "Dashboard disconnected. "
-            f"Clients: {len(connected_clients)}"
-        )
+        print(f"Dashboard disconnected. Clients: {len(connected_clients)}")
+
 
 async def broadcast_telemetry():
     """
@@ -114,33 +105,19 @@ async def broadcast_telemetry():
 
         if connected_clients:
             await asyncio.gather(
-                *[
-                    client.send(message)
-                    for client in connected_clients
-                ],
-                return_exceptions=True
+                *[client.send(message) for client in connected_clients], return_exceptions=True
             )
 
-async def run_websocket_server():
-    print(
-        f"WebSocket server running at "
-        f"ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}"
-    )
 
-    async with serve(
-        handle_client,
-        WEBSOCKET_HOST,
-        WEBSOCKET_PORT
-    ):
+async def run_websocket_server():
+    print(f"WebSocket server running at ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}")
+
+    async with serve(handle_client, WEBSOCKET_HOST, WEBSOCKET_PORT):
         await broadcast_telemetry()
 
 
-
 def main():
-    telemetry_thread = threading.Thread(
-        target=collect_telemetry,
-        daemon=True
-    )
+    telemetry_thread = threading.Thread(target=collect_telemetry, daemon=True)
 
     telemetry_thread.start()
 
