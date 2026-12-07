@@ -26,7 +26,7 @@ README.md            what the mission is, how to run it, how to test it
 docs/<mission>.md    one outline doc for the mission
 main.py              runs the mission: uv run python main.py
 algorithms/          the mission's flight code; console.py (output format) and
-                     preflight.py (radio address, deck and battery checks) are shared
+                     preflight.py (radio address, crash recovery, deck and battery checks) are shared
 tests/               unit tests, test_<module>.py
 dev_scripts/         helper scripts that are not part of a flight; deck_check.py is shared
 old/                 earlier versions, scratch scripts, logs, old docs
@@ -88,7 +88,11 @@ Dockerfile             dev environment; docker-compose.yml also runs the two web
     shared run configurations (`.idea/runConfigurations/`, `.run/`).
 14. Every mission prints "Connecting to ..." and then calls
     `preflight(scf, DECKS)` from `algorithms/preflight.py` right after
-    connecting. It checks each deck the mission needs (a missing deck stops it
+    connecting. Missions 1 and 3 also call `recover_if_locked()` before
+    connecting: a drone left crashed or locked by the last run is recovered,
+    or rebooted over the radio. Only missions that reset the position
+    estimate after connecting use it; the maze flew badly after a radio
+    reboot without that reset. In the others, unplug the battery after a crash. It checks each deck the mission needs (a missing deck stops it
     before takeoff) and reads the battery (below 3.7 V it warns; it never stops
     a takeoff). The radio address is `URI` in the same file; set `CFLIB_URI`
     to fly another drone. The file is the same on every branch.

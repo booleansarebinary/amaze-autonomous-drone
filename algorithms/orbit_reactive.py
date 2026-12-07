@@ -41,16 +41,15 @@ import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.crazyflie.log import LogConfig
-from cflib.utils.power_switch import PowerSwitch
 
 from orbit import reset_estimator  # same estimator setup that works in orbit.py
 
 try:
     from algorithms.console import error, say, warn
-    from algorithms.preflight import URI, preflight
+    from algorithms.preflight import URI, preflight, recover_if_locked
 except ImportError:  # run as a script from inside algorithms/
     from console import error, say, warn
-    from preflight import URI, preflight
+    from preflight import URI, preflight, recover_if_locked
 
 # ---------------------------------------------------------------------
 # CONFIG - edit these for your setup
@@ -618,27 +617,6 @@ def orbit(cf, center):
     for _ in range(int(ORBIT_SETTLE * ORBIT_HZ)):
         send_position(cf, x, y, FLIGHT_HEIGHT, yaw)
         time.sleep(1.0 / ORBIT_HZ)
-
-
-def recover_if_locked():
-    """Clear a crashed/locked supervisor left behind by a previous run.
-
-    If motors are cut while flying (Ctrl-C, watchdog timeout), the firmware
-    supervisor goes to 'locked' and refuses to fly again until the STM32 is
-    rebooted. Detect that and power-cycle it over the radio.
-    """
-    with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
-        sup = scf.cf.supervisor
-        if sup.is_crashed:
-            warn("Drone reports a crash -- sending crash recovery request.")
-            sup.send_crash_recovery_request()
-            time.sleep(0.5)
-        locked = sup.is_locked
-
-    if locked:
-        warn("Drone is locked from the previous run -- rebooting it over the radio...")
-        PowerSwitch(URI).stm_power_cycle()
-        time.sleep(4.0)  # give the firmware time to boot and the decks to init
 
 
 def main():
