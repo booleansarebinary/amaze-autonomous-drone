@@ -16,7 +16,8 @@ Two safety rules sit on top of the hand following and don't change it:
   off (from the Flow deck's position estimate), so walls the rangers can't
   see, like clear plastic, can't be reached. Launch it in the middle.
 - Paddle: anything within PADDLE_DISTANCE of the top ranger makes it sink
-  slowly, down to MIN_HEIGHT.
+  slowly, past MIN_HEIGHT; within PADDLE_LAND_HEIGHT of the floor it lands.
+  Take the paddle away below MIN_HEIGHT and it rises back to it, slowly.
 
 Press Ctrl-C to land and exit
 """
@@ -75,6 +76,7 @@ FENCE_SIDE = 0.55  # (m) furthest it may go left/right from takeoff (5 ft side)
 PADDLE_DISTANCE = 0.25  # (m) something this close above the top ranger is the paddle
 PADDLE_HOLD = 0.3  # (s) keep sinking through brief blank readings (close objects blink out)
 SINK_VELOCITY = 0.15  # (m/s) how fast the paddle pushes it down
+PADDLE_LAND_HEIGHT = 0.05  # (m) ~2 in: with the paddle on top, land once this low
 
 # Which axis each ranger drives, and the sign that makes "gap growing" mean
 # "move toward it". Positive x is forward, positive y is left, positive z is up.
@@ -269,8 +271,8 @@ def start_position_log(scf):
     return state
 
 
-def limit_climb_rate(vz, commanded_z):
-    """Limit vz so the commanded height never drops below MIN_HEIGHT.
+def limit_climb_rate(vz, commanded_z, floor=MIN_HEIGHT):
+    """Limit vz so the commanded height never drops below floor (MIN_HEIGHT by default).
 
     MotionCommander turns vz into a height setpoint that keeps integrating,
     and the drone lags behind that setpoint. Checking the *measured* height
@@ -278,7 +280,7 @@ def limit_climb_rate(vz, commanded_z):
     near the floor, and the drone follows it down. So bound the setpoint
     itself, over the next tick.
     """
-    lowest = (MIN_HEIGHT - commanded_z) / LOOP_DT
+    lowest = (floor - commanded_z) / LOOP_DT
     vz = max(lowest, vz)
     return max(-MAX_VELOCITY, min(MAX_VELOCITY, vz))
 
@@ -331,18 +333,29 @@ def main(argv=None):
                             back=multi_ranger.back,
                             right=multi_ranger.right,
                         )
-                        # Paddle on top: sink slowly. limit_climb_rate stops it at MIN_HEIGHT.
+                        # Paddle on top: sink slowly, below MIN_HEIGHT if need be,
+                        # and land once near the floor.
                         up = multi_ranger.up
                         if up is not None and up < PADDLE_DISTANCE:
                             last_paddle = now
-                        if now - last_paddle < PADDLE_HOLD:
+                        paddle = now - last_paddle < PADDLE_HOLD
+                        if paddle:
                             vz = -SINK_VELOCITY
+                            if (
+                                height is not None and height <= PADDLE_LAND_HEIGHT
+                            ) or commanded_z <= 0.0:
+                                say("Paddle near the floor -- landing.")
+                                break
                         position = (
                             state.get("stateEstimate.x", origin[0]),
                             state.get("stateEstimate.y", origin[1]),
                         )
                         vx, vy = apply_fence(vx, vy, position, origin)
-                        vz = limit_climb_rate(vz, commanded_z)
+                        # Under the paddle the floor is the limit. Without it, back
+                        # up to MIN_HEIGHT, as slowly as the paddle pushed it down.
+                        vz = limit_climb_rate(vz, commanded_z, 0.0 if paddle else MIN_HEIGHT)
+                        if not paddle and commanded_z < MIN_HEIGHT:
+                            vz = min(vz, SINK_VELOCITY)
                         motion_commander.start_linear_motion(vx, vy, vz)
                         last_vz, last_time = vz, now
                         time.sleep(LOOP_DT)
