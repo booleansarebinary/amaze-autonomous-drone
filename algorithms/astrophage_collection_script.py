@@ -32,6 +32,10 @@ try:
     from algorithms.console import say
 except ImportError:  # run as a script from inside algorithms/
     from console import say
+try:
+    from algorithms.battery import check_battery
+except ImportError:  # run as a script from inside algorithms/
+    from battery import check_battery
 
 INCH = 0.0254  # [m]
 # Measured in inches; +y straight ahead from HOME, +x to the left.
@@ -333,6 +337,7 @@ def fly(legs):
         say("Connected.")
         if not int(scf.cf.param.get_value("deck.bcFlow2")):
             raise SystemExit("Flow deck not detected. Reseat it and power-cycle the drone.")
+        check_battery(scf)
         say("Finding position: keep the drone still on the floor...")
         reset_estimator(scf)  # makes the current spot (0, 0); waits until it settles
         scf.cf.platform.send_arming_request(True)
