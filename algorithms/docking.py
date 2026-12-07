@@ -1,5 +1,5 @@
 """
-The docking mission! Turns the Crazyflie 2, flies it forward, and then lands it.
+The docking mission! Turns the Crazyflie 2, flies it forward, and then lands it there.
 
 Guessing game: the target angle and distance are set ahead of time (below, or
 passed in by the dashboard). Someone guesses them, the drone flies the guess,
@@ -30,10 +30,12 @@ DECKS = ("bcFlow2",)  # checked before takeoff
 HEIGHT = 0.4
 # In m/s
 SPEED = 0.3
+# The drone only turns left, from 0 up to this many degrees.
+MAX_TURN = 90.0
 
 # The hidden target the guesser is trying to match. The dashboard can override
 # these by passing its own values to `play_round`.
-# In degrees (left +, right -)
+# In degrees turned left (0 to MAX_TURN)
 DEFAULT_TARGET_ANGLE = 45.0
 # In meters
 DEFAULT_TARGET_DISTANCE = 1.0
@@ -112,20 +114,20 @@ def play_round(
     """Fly the guessed angle and distance, then score the guess against the target."""
     if not math.isfinite(target_distance) or target_distance <= 0:
         raise ValueError("Target distance must be a positive, finite number of meters.")
-    if not math.isfinite(target_angle):
-        raise ValueError("Target angle must be a finite number of degrees.")
+    if not math.isfinite(target_angle) or not 0 <= target_angle <= MAX_TURN:
+        raise ValueError(f"Target angle must be 0 to {MAX_TURN:.0f} degrees to the left.")
 
     dock(guess_angles, guess_distances)
     return score_guesses(guess_angles, guess_distances, target_angle, target_distance)
 
 
 def dock(angles: list[float], distances: list[float]) -> None:
-    """Turn by `angle` degrees, then fly `distance` meters forwards in the new heading."""
+    """Turn left by `angle` degrees, fly `distance` meters forwards in the new heading, and land there."""
     if len(angles) != len(distances):
         raise ValueError("Angles list length does not match distances list length.")
     for i in range(0, len(angles)):
-        if not math.isfinite(angles[i]):
-            raise ValueError("Angles must all be a finite number of degrees.")
+        if not math.isfinite(angles[i]) or not 0 <= angles[i] <= MAX_TURN:
+            raise ValueError(f"Angles must all be 0 to {MAX_TURN:.0f} degrees to the left.")
         if not math.isfinite(distances[i]) or distances[i] <= 0:
             raise ValueError("Distances must all be a positive, finite number of meters.")
 
@@ -143,21 +145,10 @@ def dock(angles: list[float], distances: list[float]) -> None:
             with MotionCommander(scf, default_height=HEIGHT) as mc:
                 if angles[i] > 0:
                     mc.turn_left(angles[i])
-                elif angles[i] < 0:
-                    mc.turn_right(-angles[i])
 
                 time.sleep(0.2)
 
                 mc.forward(distances[i], velocity=SPEED)
-            time.sleep(1)
-            with MotionCommander(scf, default_height=HEIGHT) as mc:
-                mc.back(distances[i], velocity=SPEED)
-
-                time.sleep(0.2)
-
-                if angles[i] > 0:
-                    mc.turn_right(angles[i])
-                elif angles[i] < 0:
-                    mc.turn_left(-angles[i])
+            # Leaving the with block lands it where it is; it does not fly back.
             time.sleep(0.5)
     say("Done.")
