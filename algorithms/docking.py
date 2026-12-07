@@ -16,6 +16,11 @@ from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.positioning.motion_commander import MotionCommander
 from cflib.utils import uri_helper
 
+try:
+    from algorithms.battery import check_battery
+except ImportError:  # run as a script from inside algorithms/
+    from battery import check_battery
+
 
 URI = uri_helper.uri_from_env(default="radio://0/80/2M/E7E7E7E7E7")
 # In meters
@@ -125,6 +130,7 @@ def dock(angles: list[float], distances: list[float]) -> None:
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         if int(scf.cf.param.get_value("deck.bcFlow2")) != 1:
             raise RuntimeError("Flow deck v2 not detected, flight aborted.")
+        check_battery(scf)
 
         scf.cf.supervisor.send_arming_request(True)
         time.sleep(1.0)
