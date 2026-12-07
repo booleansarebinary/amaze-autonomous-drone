@@ -1,28 +1,21 @@
-# 1. Start with a standard Python base image
+# Development environment: the same Python and packages on every computer.
+# Usage is in README.md (docker compose run --rm dev).
 FROM python:3.10-slim
 
-# 2. Copy the official uv executable directly into your image
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /bin/
 
-# 3. Set standard optimization environment variables for uv
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
+# The virtual environment lives outside /app so mounting the repository over
+# /app does not hide it.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_LINK_MODE=copy \
+    PYTHONUNBUFFERED=1 \
+    PATH=/opt/venv/bin:$PATH
 
-# 4. Set the working directory
 WORKDIR /app
-
-# 5. Copy configuration files first to utilize Docker layer caching
-COPY pyproject.toml uv.lock ./
-
-# 6. Install project dependencies without installing the project itself
+COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-install-project
 
-# 7. Copy the rest of your application code
 COPY . .
-
-# 8. Complete the sync (installs your local project packages)
 RUN uv sync --frozen
 
-# 9. Expose port and run the app using 'uv run'
-EXPOSE 8080
-CMD ["uv", "run", "python", "main.py"]
+CMD ["bash"]

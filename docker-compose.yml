@@ -1,6 +1,43 @@
+# docker compose run --rm dev                  Python shell (telemetry scripts)
+# docker compose up mission_dashboard          http://localhost:8443
+# docker compose up leaderboard                http://localhost:5173
 services:
-  drone-app:
+  dev:
     build: .
-    # If your application opens a web server/API, map the port here:
-    # ports:
-    #   - "8080:8080" 
+    working_dir: /app
+    init: true
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/app
+    # Telemetry websocket for the dashboards (ws://localhost:8765)
+    ports:
+      - "8765:8765"
+    # Linux only: uncomment to reach the Crazyradio from the container.
+    # On Mac and Windows, run the drone scripts from the host with uv.
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
+
+  mission_dashboard:
+    image: node:22-slim
+    working_dir: /app/mission_dashboard
+    environment:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      npm_config_store_dir: /tmp/pnpm-store
+    command: sh -c "corepack enable && corepack prepare pnpm@10 --activate && pnpm install --frozen-lockfile && pnpm dev"
+    ports:
+      - "8443:8443"
+    volumes:
+      - .:/app
+      # Linux packages stay in the container, not in your node_modules
+      - /app/mission_dashboard/node_modules
+
+  leaderboard:
+    image: node:22-slim
+    working_dir: /app/leaderboard
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    ports:
+      - "5173:5173"
+    volumes:
+      - .:/app
+      - /app/leaderboard/node_modules

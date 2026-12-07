@@ -223,3 +223,7 @@ __marimo__/
 cache/
 .DS_Store
 node_modules/
+
+# Machine-specific IDE files; shared run configurations stay tracked
+.idea/*
+!.idea/runConfigurations/

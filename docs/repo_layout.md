@@ -9,9 +9,9 @@ any code does.
 | Branch | What it is |
 | --- | --- |
 | main | Shared starting point |
-| mission1_orbit_adrian | Mission 1: orbit Adrian |
+| mission1_collect_the_astrophage | Mission 1: collect the astrophage |
 | mission2_rocky_and_ryland_rendezvous | Mission 2: Rocky and Ryland rendezvous (hand mirror) |
-| mission3_collect_the_astrophage | Mission 3: collect the astrophage |
+| mission3_orbit_adrian | Mission 3: orbit Adrian |
 | mission4_zip_through_the_galaxy | Mission 4: zip through the galaxy (maze) |
 | mission5_dock_at_erid | Mission 5: dock at Erid |
 | dashboard_main | Mission dashboard, leaderboard and Open MCT telemetry |
@@ -24,19 +24,22 @@ The full history of every deleted branch is kept as a tag named `archive/<branch
 ```
 README.md            what the mission is, how to run it, how to test it
 docs/<mission>.md    one outline doc for the mission
-algorithms/          the mission's flight code
+main.py              runs the mission: uv run python main.py
+algorithms/          the mission's flight code; console.py is the shared output format
 tests/               unit tests, test_<module>.py
 dev_scripts/         helper scripts that are not part of a flight
 old/                 earlier versions, scratch scripts, logs, old docs
 pyproject.toml       Python project (uv); uv.lock and .python-version go with it
-Dockerfile           container setup; docker-compose.yml and main.py go with it
+Dockerfile           dev environment; docker-compose.yml and .dockerignore go with it
 .gitignore
 ```
 
-Run the tests from the repository root:
+From the repository root:
 
 ```
-uv run python -m unittest discover -s tests -t .
+uv run python main.py                               run the mission
+uv run python -m unittest discover -s tests -t .    run the tests
+docker compose run --rm dev                         shell in the dev environment
 ```
 
 ## Folders on dashboard_main
@@ -49,6 +52,7 @@ leaderboard/           leaderboard app (was amaze-leaderboard)
 dashboard/             Open MCT plugins and telemetry scripts
 openmct-tutorial/      Open MCT install that dashboard/index.html loads; keep it beside dashboard/
 old/                   earlier versions, scratch scripts, unused third-party copies
+Dockerfile             dev environment; docker-compose.yml also runs the two web apps
 ```
 
 ## Rules
@@ -68,4 +72,16 @@ old/                   earlier versions, scratch scripts, unused third-party cop
 8. Documentation is one outline doc per branch, filled in by hand. Older docs
    move to `old/docs/`.
 9. The README is plain and short, with no emojis.
-10. IDE settings (`.idea/`, `.run/`) are left as they are.
+10. Each mission branch has a `main.py` that runs the mission script, so the
+    run command is `uv run python main.py` on every branch. Options after it
+    are passed to the mission script.
+11. Mission output goes through `algorithms/console.py` (`say`, `warn`,
+    `error`), so every mission prints `[  12.3s] TAG           message`. The
+    file is the same on every branch.
+12. Docker is for a consistent development environment: the same Python and
+    packages from `uv.lock` on every computer. `Dockerfile`,
+    `docker-compose.yml` and `.dockerignore` are the same on every mission
+    branch. Flying from a container needs USB passthrough, which only works on
+    Linux; on Mac and Windows fly from the host with uv.
+13. Machine-specific IDE files are not tracked. `.idea/` is ignored except
+    shared run configurations (`.idea/runConfigurations/`, `.run/`).
