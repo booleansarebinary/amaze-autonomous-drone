@@ -172,9 +172,11 @@ def start_range_logging(scf):
 
 def start_battery_logging(scf):
     """Battery voltage in its own log block (the range block is full)."""
+
     def cb(timestamp, data, logconf):
         global _latest_vbat
         _latest_vbat = data["pm.vbat"]
+
     lc = LogConfig(name="Battery", period_in_ms=500)
     lc.add_variable("pm.vbat", "float")
     scf.cf.log.add_config(lc)
@@ -238,8 +240,10 @@ def start_kill_switch(cf):
     Returns a function that stops watching and restores the terminal.
     """
     if not sys.stdin.isatty():
-        print("WARNING: no interactive terminal -- the x kill switch is OFF. "
-              "Run this from a real terminal to enable it.")
+        print(
+            "WARNING: no interactive terminal -- the x kill switch is OFF. "
+            "Run this from a real terminal to enable it."
+        )
         return lambda: None
 
     fd = sys.stdin.fileno()
@@ -301,6 +305,7 @@ def send_position(cf, x, y, z, yaw):
 def print_pose(tag):
     def f(v):
         return "None" if v is None else f"{v:+.2f}"
+
     print(f"{tag}: x={f(_latest_x)} y={f(_latest_y)} z={f(_latest_z)} battery={f(_latest_vbat)} V")
 
 
@@ -375,7 +380,9 @@ def fly_forward(cf, hz=CONTROL_HZ):
         travelled = math.hypot((_latest_x or 0.0) - x0, (_latest_y or 0.0) - y0)
         front, left, right = valid_range("front"), valid_range("left"), valid_range("right")
         if i % 5 == 0:
-            print(f"forward: travelled={travelled:.2f} m, front={front}, left={left}, right={right}")
+            print(
+                f"forward: travelled={travelled:.2f} m, front={front}, left={left}, right={right}"
+            )
         if travelled >= FORWARD_DISTANCE:
             break
         if front is not None and front <= FRONT_CLEARANCE:
@@ -558,8 +565,7 @@ def orbit(cf, center):
     ignored during the orbit.
     """
     cx, cy = center
-    radius = max(math.hypot(_latest_x - cx, _latest_y - cy),
-                 DESIRED_STANDOFF + OBJECT_RADIUS)
+    radius = max(math.hypot(_latest_x - cx, _latest_y - cy), DESIRED_STANDOFF + OBJECT_RADIUS)
     start = math.atan2(_latest_y - cy, _latest_x - cx)
     period = 2 * math.pi * radius / ORBIT_SPEED
     steps = int(period * ORBIT_LAPS * ORBIT_HZ)
@@ -587,8 +593,7 @@ def orbit(cf, center):
         # Drift correction: where does the front sensor say the centre is?
         # Readings much farther than expected (a wall behind) are ignored.
         expected = radius - OBJECT_RADIUS
-        if (front is not None and front < expected + CORRECTION_WINDOW
-                and _latest_yaw is not None):
+        if front is not None and front < expected + CORRECTION_WINDOW and _latest_yaw is not None:
             h = math.radians(_latest_yaw)
             mx = _latest_x + (front + OBJECT_RADIUS) * math.cos(h)
             my = _latest_y + (front + OBJECT_RADIUS) * math.sin(h)
@@ -597,8 +602,10 @@ def orbit(cf, center):
 
         if i % ORBIT_HZ == 0:
             front_txt = "none" if front is None else f"{front:.2f} m"
-            print(f"orbit: {math.degrees(theta - start):3.0f} deg, front={front_txt}, "
-                  f"centre=({cx:+.2f}, {cy:+.2f}), z={_latest_z:.2f} m, battery={_latest_vbat} V")
+            print(
+                f"orbit: {math.degrees(theta - start):3.0f} deg, front={front_txt}, "
+                f"centre=({cx:+.2f}, {cy:+.2f}), z={_latest_z:.2f} m, battery={_latest_vbat} V"
+            )
         time.sleep(1.0 / ORBIT_HZ)
 
 
@@ -649,9 +656,11 @@ def main():
         squal = read_squal(scf)
         print(f"Flow surface quality (motion.squal): {squal}")
         if squal is not None and squal < MIN_SQUAL:
-            print(f"NOT TAKING OFF: flow camera quality {squal} < {MIN_SQUAL}. It can't see "
-                  "the floor, so the drone can't hold position and will fly off. Check the "
-                  "Flow deck lens is clean/unblocked and the deck is seated firmly.")
+            print(
+                f"NOT TAKING OFF: flow camera quality {squal} < {MIN_SQUAL}. It can't see "
+                "the floor, so the drone can't hold position and will fly off. Check the "
+                "Flow deck lens is clean/unblocked and the deck is seated firmly."
+            )
             return
 
         print("Starting range sensor logging...")
@@ -666,11 +675,15 @@ def main():
         time.sleep(GROUND_CHECK_TIME)
         if None not in (x0, y0, _latest_x, _latest_y):
             drift = math.hypot(_latest_x - x0, _latest_y - y0)
-            print(f"Ground drift check: {drift:.2f} m in {GROUND_CHECK_TIME:.0f} s while sitting still")
+            print(
+                f"Ground drift check: {drift:.2f} m in {GROUND_CHECK_TIME:.0f} s while sitting still"
+            )
             if drift > GROUND_DRIFT_LIMIT:
-                print("NOT TAKING OFF: the position estimate is drifting while the drone is "
-                      "sitting still, so its velocity estimate is wrong and it would fly off. "
-                      "Usually the Flow deck camera isn't working -- check it, then retry.")
+                print(
+                    "NOT TAKING OFF: the position estimate is drifting while the drone is "
+                    "sitting still, so its velocity estimate is wrong and it would fly off. "
+                    "Usually the Flow deck camera isn't working -- check it, then retry."
+                )
                 log_config.stop()
                 battery_log.stop()
                 return
@@ -713,20 +726,30 @@ def main():
             interrupted = True
             print("\nCtrl-C -- landing (Ctrl-C again to cut motors)...")
         except Crashed:
-            print(f"CRASH: the drone fell (z={_latest_z:.2f} m after reaching {_peak_z:.2f} m) "
-                  "-- stopping motors.")
+            print(
+                f"CRASH: the drone fell (z={_latest_z:.2f} m after reaching {_peak_z:.2f} m) "
+                "-- stopping motors."
+            )
         except LinkLost:
-            print("RADIO LINK LOST -- the drone can't hear us any more. Its own "
-                  "safety timeout will cut the motors in ~2 s. Move the radio "
-                  "closer / away from WiFi, or try another channel.")
+            print(
+                "RADIO LINK LOST -- the drone can't hear us any more. Its own "
+                "safety timeout will cut the motors in ~2 s. Move the radio "
+                "closer / away from WiFi, or try another channel."
+            )
         except AltitudeLost:
-            print(f"LOST ALTITUDE: z={_latest_z:.2f} m (wanted {FLIGHT_HEIGHT} m), "
-                  f"battery={_latest_vbat} V -- landing.")
+            print(
+                f"LOST ALTITUDE: z={_latest_z:.2f} m (wanted {FLIGHT_HEIGHT} m), "
+                f"battery={_latest_vbat} V -- landing."
+            )
         except EmergencyStop:
             pass  # motors already cut by the kill switch; skip landing
         finally:
             _altitude_watch = False  # sinking is the point now
-            crashed = _crash_watch and _peak_z > CRASH_ARM_HEIGHT and (_latest_z or 0) < CRASH_FLOOR_HEIGHT
+            crashed = (
+                _crash_watch
+                and _peak_z > CRASH_ARM_HEIGHT
+                and (_latest_z or 0) < CRASH_FLOOR_HEIGHT
+            )
             _crash_watch = False
             try:
                 if not _estop.is_set() and not _link_lost.is_set() and not crashed:

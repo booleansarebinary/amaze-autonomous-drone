@@ -49,12 +49,8 @@ def position_samples(scf, variables, timeout):
     log_config = LogConfig(name="Orbit Position", period_in_ms=200)
     for variable in variables:
         log_config.add_variable(variable, "float")
-    log_config.data_received_cb.add_callback(
-        lambda timestamp, data, config: samples.put(data)
-    )
-    log_config.error_cb.add_callback(
-        lambda config, message: samples.put(RuntimeError(message))
-    )
+    log_config.data_received_cb.add_callback(lambda timestamp, data, config: samples.put(data))
+    log_config.error_cb.add_callback(lambda config, message: samples.put(RuntimeError(message)))
     scf.cf.log.add_config(log_config)
 
     def read_samples():
@@ -98,13 +94,9 @@ def wait_for_position_estimate(
             for variable, history in zip(variables, histories):
                 value = data[variable]
                 if not math.isfinite(value) or value < 0:
-                    raise RuntimeError(
-                        f"Invalid estimator variance: {variable}={value}"
-                    )
+                    raise RuntimeError(f"Invalid estimator variance: {variable}={value}")
                 history.append(value)
-            if all(
-                len(h) == h.maxlen and max(h) - min(h) < threshold for h in histories
-            ):
+            if all(len(h) == h.maxlen and max(h) - min(h) < threshold for h in histories):
                 print("Position estimate converged.")
                 return True
 
@@ -198,9 +190,7 @@ def main():
     if not all(math.isfinite(v) for v in (OBJECT_X, OBJECT_Y, ORBIT_HEIGHT)):
         raise ValueError("Object coordinates and orbit height must be finite.")
     if int(ORBIT_PERIOD * NUM_LAPS * SETPOINT_HZ) < 1 or SETPOINT_HZ < 1:
-        raise ValueError(
-            "Flight settings must produce at least one setpoint per second."
-        )
+        raise ValueError("Flight settings must produce at least one setpoint per second.")
     cflib.crtp.init_drivers()
 
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
@@ -211,9 +201,7 @@ def main():
 
         home_x, home_y, home_z = read_position(scf)
         if ORBIT_HEIGHT <= home_z:
-            raise ValueError(
-                "ORBIT_HEIGHT must be above the measured takeoff altitude."
-            )
+            raise ValueError("ORBIT_HEIGHT must be above the measured takeoff altitude.")
         start_x = OBJECT_X + ORBIT_RADIUS
         start_y = OBJECT_Y
 
@@ -224,9 +212,7 @@ def main():
             time.sleep(1.0)
 
             print("Taking off...")
-            ramp_to_height(
-                cf, home_x, home_y, ORBIT_HEIGHT, duration=2.0, start_z=home_z
-            )
+            ramp_to_height(cf, home_x, home_y, ORBIT_HEIGHT, duration=2.0, start_z=home_z)
 
             print("Flying to orbit start point...")
             fly_to_point(

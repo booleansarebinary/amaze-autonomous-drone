@@ -79,21 +79,21 @@ def rot(theta: float) -> np.ndarray:
 @dataclass
 class Gains:
     k_attract: float = 1.0
-    k_repel: float = 0.42          # repulsion strength
-    d_influence: float = 1.10      # [m] beyond this, obstacles are ignored
-    d_panic: float = 0.28          # [m] below this, repulsion only, no goal pull
-    v_max: float = 0.35            # [m/s] speed cap -- keep low, sensing is sparse
-    goal_tol: float = 0.18         # [m] arrival radius
-    axis_bias: float = 0.35        # 0 = free motion, 1 = snap to beam axes
-    yaw_rate: float = 0.55         # [rad/s] sweep rate; 0 disables sweeping
-    stall_window: float = 2.5      # [s] look-back for progress
-    stall_progress: float = 0.08   # [m] less than this over the window = stuck
-    wall_target: float = 0.55      # [m] standoff held while wall-following
-    k_wall: float = 0.9            # correction gain toward wall_target
-    min_escape_time: float = 2.0   # [s] minimum dwell in escape, stops thrash
-    escape_reset: float = 6.0      # [s] clear of escape before re-picking a side
-    cmd_smooth: float = 1.0        # 1 = no smoothing, lower = smoother command
-    range_median: int = 1          # median filter length per beam, 1 = off
+    k_repel: float = 0.42  # repulsion strength
+    d_influence: float = 1.10  # [m] beyond this, obstacles are ignored
+    d_panic: float = 0.28  # [m] below this, repulsion only, no goal pull
+    v_max: float = 0.35  # [m/s] speed cap -- keep low, sensing is sparse
+    goal_tol: float = 0.18  # [m] arrival radius
+    axis_bias: float = 0.35  # 0 = free motion, 1 = snap to beam axes
+    yaw_rate: float = 0.55  # [rad/s] sweep rate; 0 disables sweeping
+    stall_window: float = 2.5  # [s] look-back for progress
+    stall_progress: float = 0.08  # [m] less than this over the window = stuck
+    wall_target: float = 0.55  # [m] standoff held while wall-following
+    k_wall: float = 0.9  # correction gain toward wall_target
+    min_escape_time: float = 2.0  # [s] minimum dwell in escape, stops thrash
+    escape_reset: float = 6.0  # [s] clear of escape before re-picking a side
+    cmd_smooth: float = 1.0  # 1 = no smoothing, lower = smoother command
+    range_median: int = 1  # median filter length per beam, 1 = off
 
     @classmethod
     def flight(cls) -> "Gains":
@@ -108,15 +108,15 @@ class Gains:
         up for the lost blind-wedge coverage.
         """
         return cls(
-            v_max=0.25,          # slower: sparse sensing needs braking distance
-            d_influence=1.30,    # react sooner than the 1.10 sim default
-            d_panic=0.32,        # slightly wider hard-stop band
+            v_max=0.25,  # slower: sparse sensing needs braking distance
+            d_influence=1.30,  # react sooner than the 1.10 sim default
+            d_panic=0.32,  # slightly wider hard-stop band
             k_repel=0.50,
             wall_target=0.60,
-            yaw_rate=0.0,        # NO SWEEP -- this is what causes the spinning
-            axis_bias=0.0,       # measured as doing nothing, and it snaps heading
-            cmd_smooth=0.30,     # first-order filter on the output command
-            range_median=3,      # reject single-frame ToF dropouts
+            yaw_rate=0.0,  # NO SWEEP -- this is what causes the spinning
+            axis_bias=0.0,  # measured as doing nothing, and it snaps heading
+            cmd_smooth=0.30,  # first-order filter on the output command
+            range_median=3,  # reject single-frame ToF dropouts
             stall_window=2.5,
             min_escape_time=2.5,
         )
@@ -442,8 +442,15 @@ def simulate_ranger(world: SimWorld, pos, yaw: float, rays_per_beam: int = 7) ->
     return out
 
 
-def simulate(world: SimWorld, start, goal, gains: Gains | None = None,
-             dt: float = 0.05, t_limit: float = 120.0, tau: float = 0.25):
+def simulate(
+    world: SimWorld,
+    start,
+    goal,
+    gains: Gains | None = None,
+    dt: float = 0.05,
+    t_limit: float = 120.0,
+    tau: float = 0.25,
+):
     """Run the controller against the simulated world.
 
     Velocity is tracked through a first-order lag, so gains that look fine
@@ -487,9 +494,8 @@ def simulate(world: SimWorld, start, goal, gains: Gains | None = None,
     log["collided"] = collided
     log["arrived"] = ctrl.state == ReactiveController.ARRIVED
     log["duration"] = t
-    log["escape_fraction"] = (
-        sum(1 for s in log["state"] if s == ReactiveController.ESCAPE)
-        / max(len(log["state"]), 1)
+    log["escape_fraction"] = sum(1 for s in log["state"] if s == ReactiveController.ESCAPE) / max(
+        len(log["state"]), 1
     )
     return log
 
@@ -505,28 +511,40 @@ def scenario_open():
 
 
 def scenario_slalom():
-    w = SimWorld([0, 0], [5, 4], rects=[
-        Rect([1.4, 0.0], [1.7, 2.5]),
-        Rect([3.0, 1.5], [3.3, 4.0]),
-    ])
+    w = SimWorld(
+        [0, 0],
+        [5, 4],
+        rects=[
+            Rect([1.4, 0.0], [1.7, 2.5]),
+            Rect([3.0, 1.5], [3.3, 4.0]),
+        ],
+    )
     return "slalom", w, np.array([0.5, 3.4]), np.array([4.5, 3.4])
 
 
 def scenario_trap():
     """Concave pocket opening toward the start -- the classic local minimum."""
-    w = SimWorld([0, 0], [5, 4], rects=[
-        Rect([2.6, 1.0], [2.9, 3.0]),
-        Rect([2.6, 1.0], [3.9, 1.3]),
-        Rect([2.6, 2.7], [3.9, 3.0]),
-    ])
+    w = SimWorld(
+        [0, 0],
+        [5, 4],
+        rects=[
+            Rect([2.6, 1.0], [2.9, 3.0]),
+            Rect([2.6, 1.0], [3.9, 1.3]),
+            Rect([2.6, 2.7], [3.9, 3.0]),
+        ],
+    )
     return "trap", w, np.array([0.7, 2.0]), np.array([4.5, 2.0])
 
 
 def scenario_wall():
     """Flat wall square across the goal direction."""
-    w = SimWorld([0, 0], [5, 4], rects=[
-        Rect([2.4, 0.8], [2.7, 3.2]),
-    ])
+    w = SimWorld(
+        [0, 0],
+        [5, 4],
+        rects=[
+            Rect([2.4, 0.8], [2.7, 3.2]),
+        ],
+    )
     return "wall", w, np.array([0.6, 2.0]), np.array([4.4, 2.0])
 
 
@@ -545,6 +563,7 @@ SCENARIOS = {
 
 def plot_runs(runs, save=None):
     import matplotlib
+
     if save:
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -556,8 +575,9 @@ def plot_runs(runs, save=None):
     for col, (name, world, start, goal, log) in enumerate(runs):
         ax = axes[0][col]
         for r in world.rects:
-            ax.add_patch(Rectangle(r.lo, *(r.hi - r.lo),
-                                   facecolor="#b0342c", alpha=0.3, edgecolor="#7a241e"))
+            ax.add_patch(
+                Rectangle(r.lo, *(r.hi - r.lo), facecolor="#b0342c", alpha=0.3, edgecolor="#7a241e")
+            )
         pos = log["pos"]
         states = log["state"]
         seek = np.array([s == ReactiveController.SEEK for s in states])
@@ -583,10 +603,12 @@ def plot_runs(runs, save=None):
         ax2.plot(log["t"], log["dist"], color="#1f77b4", label="distance to goal")
         ax2.plot(log["t"], log["nearest"], color="#e37400", lw=0.9, label="nearest obstacle")
         if esc.any():
-            ax2.fill_between(log["t"], 0, log["dist"].max(), where=esc,
-                             color="#e37400", alpha=0.12, step="mid")
+            ax2.fill_between(
+                log["t"], 0, log["dist"].max(), where=esc, color="#e37400", alpha=0.12, step="mid"
+            )
         ax2.axhline(0.28, color="#c5221f", ls=":", lw=0.9)
-        ax2.set_xlabel("t [s]"); ax2.set_ylabel("[m]")
+        ax2.set_xlabel("t [s]")
+        ax2.set_ylabel("[m]")
         ax2.grid(alpha=0.25)
         if col == 0:
             ax2.legend(fontsize=8)
@@ -609,8 +631,15 @@ def wrap_pi(a: float) -> float:
     return math.atan2(math.sin(a), math.cos(a))
 
 
-def fly(goal_xy, uri: str, height: float = 0.45, gains: Gains | None = None,
-        rate_hz: float = 10.0, t_limit: float = 90.0, diag: bool = False):
+def fly(
+    goal_xy,
+    uri: str,
+    height: float = 0.45,
+    gains: Gains | None = None,
+    rate_hz: float = 10.0,
+    t_limit: float = 90.0,
+    diag: bool = False,
+):
     """Run the same controller on a real Crazyflie.
 
     The goal is a DISPLACEMENT from the takeoff point, not an absolute room
@@ -638,8 +667,10 @@ def fly(goal_xy, uri: str, height: float = 0.45, gains: Gains | None = None,
 
     cflib.crtp.init_drivers()
     with SyncCrazyflie(uri, cf=Crazyflie(rw_cache="./cache")) as scf:
-        for param, label in [("deck.bcFlow2", "Flow deck v2"),
-                             ("deck.bcMultiranger", "Multi-ranger")]:
+        for param, label in [
+            ("deck.bcFlow2", "Flow deck v2"),
+            ("deck.bcMultiranger", "Multi-ranger"),
+        ]:
             try:
                 if not int(scf.cf.param.get_value(param, timeout=2.0)):
                     print(f"{label} not detected. Aborting.", file=sys.stderr)
@@ -675,16 +706,20 @@ def fly(goal_xy, uri: str, height: float = 0.45, gains: Gains | None = None,
             with Multiranger(scf) as mr, MotionCommander(scf, default_height=height) as mc:
                 time.sleep(2.0)
                 origin = np.array([est["x"], est["y"]])
-                yaw0 = est["yaw"]          # heading to hold for the whole flight
+                yaw0 = est["yaw"]  # heading to hold for the whole flight
                 t = 0.0
                 last_state = None
-                print(f"  origin ({origin[0]:.2f}, {origin[1]:.2f})  "
-                      f"yaw0 {math.degrees(yaw0):.0f} deg")
+                print(
+                    f"  origin ({origin[0]:.2f}, {origin[1]:.2f})  "
+                    f"yaw0 {math.degrees(yaw0):.0f} deg"
+                )
 
                 while t < t_limit:
                     ranges = {
-                        "front": mr.front, "back": mr.back,
-                        "left": mr.left, "right": mr.right,
+                        "front": mr.front,
+                        "back": mr.back,
+                        "left": mr.left,
+                        "right": mr.right,
                     }
                     if mr.up is not None and mr.up < 0.30:
                         print("Obstacle overhead -- landing.")
@@ -718,14 +753,17 @@ def fly(goal_xy, uri: str, height: float = 0.45, gains: Gains | None = None,
                     v_body = rot(-yaw) @ v_world
 
                     if diag:
-                        print(f"  t={t:5.1f} {state:6s} pos=({pos[0]:+.2f},{pos[1]:+.2f}) "
-                              f"yaw={math.degrees(yaw):+6.1f} err={math.degrees(yaw_err):+5.1f} "
-                              f"vW=({v_world[0]:+.2f},{v_world[1]:+.2f}) "
-                              f"vB=({v_body[0]:+.2f},{v_body[1]:+.2f}) "
-                              f"F={ranges['front'] if ranges['front'] else -1:.2f}")
+                        print(
+                            f"  t={t:5.1f} {state:6s} pos=({pos[0]:+.2f},{pos[1]:+.2f}) "
+                            f"yaw={math.degrees(yaw):+6.1f} err={math.degrees(yaw_err):+5.1f} "
+                            f"vW=({v_world[0]:+.2f},{v_world[1]:+.2f}) "
+                            f"vB=({v_body[0]:+.2f},{v_body[1]:+.2f}) "
+                            f"F={ranges['front'] if ranges['front'] else -1:.2f}"
+                        )
 
-                    mc.start_linear_motion(float(v_body[0]), float(v_body[1]), 0.0,
-                                           rate_yaw=math.degrees(yaw_rate))
+                    mc.start_linear_motion(
+                        float(v_body[0]), float(v_body[1]), 0.0, rate_yaw=math.degrees(yaw_rate)
+                    )
                     time.sleep(dt)
                     t += dt
 
@@ -773,8 +811,9 @@ def stress(gains: Gains, trials: int = 150, seed: int = 7, t_limit: float = 120.
     print(f"{trials} randomized layouts (seed {seed}):")
     for k, v in res.items():
         print(f"  {k:9s} {v:4d}  ({100 * v / trials:.0f}%)")
-    print(f"  clearance   5th pct {np.percentile(clearances, 5):.2f} m, "
-          f"worst {min(clearances):.2f} m")
+    print(
+        f"  clearance   5th pct {np.percentile(clearances, 5):.2f} m, worst {min(clearances):.2f} m"
+    )
     if durations:
         print(f"  time        median {np.median(durations):.0f} s")
     print("\n  Clearance is measured from the drone CENTRE. The Crazyflie is")
@@ -783,55 +822,99 @@ def stress(gains: Gains, trials: int = 150, seed: int = 7, t_limit: float = 120.
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--scenario", default="all",
-                    choices=list(SCENARIOS) + ["all"])
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--scenario", default="all", choices=list(SCENARIOS) + ["all"])
     ap.add_argument("--save", metavar="PNG")
     ap.add_argument("--no-plot", action="store_true")
     ap.add_argument("--fly", action="store_true")
-    ap.add_argument("--goal", nargs=2, type=float, metavar=("DX", "DY"),
-                    default=[2.0, 0.0], help="goal as displacement from takeoff [m]")
+    ap.add_argument(
+        "--goal",
+        nargs=2,
+        type=float,
+        metavar=("DX", "DY"),
+        default=[2.0, 0.0],
+        help="goal as displacement from takeoff [m]",
+    )
     ap.add_argument("--uri", default="radio://0/80/2M/E7E7E7E7E7")
     ap.add_argument("--height", type=float, default=0.45)
-    ap.add_argument("--stress", action="store_true",
-                    help="run randomized layouts instead of the fixed scenarios")
+    ap.add_argument(
+        "--stress",
+        action="store_true",
+        help="run randomized layouts instead of the fixed scenarios",
+    )
     ap.add_argument("--trials", type=int, default=150)
-    ap.add_argument("--no-yaw-sweep", action="store_true",
-                    help="force the blind-wedge sweep off (already off with --fly)")
-    ap.add_argument("--yaw-sweep", type=float, default=None, metavar="RAD_S",
-                    help="re-enable the sweep at this rate; causes spiralling on "
-                         "hardware, so leave it off unless you are debugging")
-    ap.add_argument("--profile", choices=["sim", "flight"], default=None,
-                    help="gain set. Defaults to flight with --fly, sim otherwise")
+    ap.add_argument(
+        "--no-yaw-sweep",
+        action="store_true",
+        help="force the blind-wedge sweep off (already off with --fly)",
+    )
+    ap.add_argument(
+        "--yaw-sweep",
+        type=float,
+        default=None,
+        metavar="RAD_S",
+        help="re-enable the sweep at this rate; causes spiralling on "
+        "hardware, so leave it off unless you are debugging",
+    )
+    ap.add_argument(
+        "--profile",
+        choices=["sim", "flight"],
+        default=None,
+        help="gain set. Defaults to flight with --fly, sim otherwise",
+    )
     # Field-tuning overrides. The spinning/erratic failure mode only appears on
     # real hardware, so it cannot be tuned out in simulation -- these exist so
     # you can adjust at the drone without editing the file.
-    ap.add_argument("--v-max", type=float, default=None,
-                    help="speed cap [m/s]. Lower = calmer")
-    ap.add_argument("--d-influence", type=float, default=None,
-                    help="obstacle influence radius [m]. Higher = reacts sooner")
-    ap.add_argument("--d-panic", type=float, default=None,
-                    help="hard-stop band [m]. Higher = keeps more distance")
-    ap.add_argument("--k-repel", type=float, default=None,
-                    help="repulsion strength. Higher = pushes away harder")
-    ap.add_argument("--cmd-smooth", type=float, default=None,
-                    help="0-1 output filter. Lower = smoother but laggier")
-    ap.add_argument("--diag", action="store_true",
-                    help="print pos, yaw, yaw error and commands every tick")
-    ap.add_argument("--straight", action="store_true",
-                    help="BISECTION TEST: disable obstacle avoidance entirely and "
-                         "fly straight to the goal. If this still curves, the fault "
-                         "is in position/yaw estimation, not the nav algorithm. "
-                         "It will NOT avoid anything -- use open space only")
+    ap.add_argument("--v-max", type=float, default=None, help="speed cap [m/s]. Lower = calmer")
+    ap.add_argument(
+        "--d-influence",
+        type=float,
+        default=None,
+        help="obstacle influence radius [m]. Higher = reacts sooner",
+    )
+    ap.add_argument(
+        "--d-panic",
+        type=float,
+        default=None,
+        help="hard-stop band [m]. Higher = keeps more distance",
+    )
+    ap.add_argument(
+        "--k-repel",
+        type=float,
+        default=None,
+        help="repulsion strength. Higher = pushes away harder",
+    )
+    ap.add_argument(
+        "--cmd-smooth",
+        type=float,
+        default=None,
+        help="0-1 output filter. Lower = smoother but laggier",
+    )
+    ap.add_argument(
+        "--diag", action="store_true", help="print pos, yaw, yaw error and commands every tick"
+    )
+    ap.add_argument(
+        "--straight",
+        action="store_true",
+        help="BISECTION TEST: disable obstacle avoidance entirely and "
+        "fly straight to the goal. If this still curves, the fault "
+        "is in position/yaw estimation, not the nav algorithm. "
+        "It will NOT avoid anything -- use open space only",
+    )
     args = ap.parse_args(argv)
 
     profile = args.profile or ("flight" if args.fly else "sim")
     gains = Gains.flight() if profile == "flight" else Gains()
 
-    for attr, value in [("v_max", args.v_max), ("d_influence", args.d_influence),
-                        ("d_panic", args.d_panic), ("k_repel", args.k_repel),
-                        ("cmd_smooth", args.cmd_smooth)]:
+    for attr, value in [
+        ("v_max", args.v_max),
+        ("d_influence", args.d_influence),
+        ("d_panic", args.d_panic),
+        ("k_repel", args.k_repel),
+        ("cmd_smooth", args.cmd_smooth),
+    ]:
         if value is not None:
             setattr(gains, attr, value)
     if args.yaw_sweep is not None:
@@ -847,13 +930,19 @@ def main(argv=None):
         print("=" * 60)
         print(" MODE: FLIGHT -- this will connect to a real Crazyflie")
         print(f"   uri    {args.uri}")
-        print(f"   goal   {args.goal[0]:+.2f}, {args.goal[1]:+.2f} m "
-              f"(displacement from takeoff, not room coordinates)")
+        print(
+            f"   goal   {args.goal[0]:+.2f}, {args.goal[1]:+.2f} m "
+            f"(displacement from takeoff, not room coordinates)"
+        )
         print(f"   height {args.height:.2f} m")
-        print(f"   profile {profile}: v_max {gains.v_max:.2f} m/s, "
-              f"influence {gains.d_influence:.2f} m, panic {gains.d_panic:.2f} m")
-        print(f"   yaw sweep {'OFF' if gains.yaw_rate == 0 else f'{gains.yaw_rate:.2f} rad/s'}"
-              f", smoothing {gains.cmd_smooth:.2f}")
+        print(
+            f"   profile {profile}: v_max {gains.v_max:.2f} m/s, "
+            f"influence {gains.d_influence:.2f} m, panic {gains.d_panic:.2f} m"
+        )
+        print(
+            f"   yaw sweep {'OFF' if gains.yaw_rate == 0 else f'{gains.yaw_rate:.2f} rad/s'}"
+            f", smoothing {gains.cmd_smooth:.2f}"
+        )
         print(" No plot is produced in this mode. If a plot window opens,")
         print(" you are simulating -- check that --fly was actually passed.")
         print("=" * 60)
@@ -878,9 +967,11 @@ def main(argv=None):
         label, world, start, goal = SCENARIOS[nm]()
         log = simulate(world, start, goal, gains)
         verdict = "reached" if log["arrived"] else ("COLLIDED" if log["collided"] else "timeout")
-        print(f"{label:8s} {verdict:9s} {log['duration']:5.1f} s  "
-              f"escape {log['escape_fraction'] * 100:4.1f}%  "
-              f"min clearance {log['nearest'].min():.2f} m")
+        print(
+            f"{label:8s} {verdict:9s} {log['duration']:5.1f} s  "
+            f"escape {log['escape_fraction'] * 100:4.1f}%  "
+            f"min clearance {log['nearest'].min():.2f} m"
+        )
         runs.append((label, world, start, goal, log))
 
     if not args.no_plot:

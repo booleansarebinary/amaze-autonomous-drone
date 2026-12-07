@@ -42,39 +42,39 @@ from cflib.utils import uri_helper
 # ---------------------------------------------------------------------
 # CONFIG - edit these for your setup
 # ---------------------------------------------------------------------
-URI = uri_helper.uri_from_env(default='radio://0/80/2M/E7E7E7E7E7')
+URI = uri_helper.uri_from_env(default="radio://0/80/2M/E7E7E7E7E7")
 
-FLIGHT_HEIGHT = 0.4        # meters, altitude above ground
-DESIRED_STANDOFF = 0.5     # meters, target orbit distance from object
-MAX_SENSOR_RANGE = 2.0     # meters, ignore readings beyond this (no detection)
-MIN_SENSOR_RANGE = 0.05    # meters, ignore obviously invalid near-zero readings
-RANGE_TIMEOUT = 0.35       # seconds; never fly on an old range sample
+FLIGHT_HEIGHT = 0.4  # meters, altitude above ground
+DESIRED_STANDOFF = 0.5  # meters, target orbit distance from object
+MAX_SENSOR_RANGE = 2.0  # meters, ignore readings beyond this (no detection)
+MIN_SENSOR_RANGE = 0.05  # meters, ignore obviously invalid near-zero readings
+RANGE_TIMEOUT = 0.35  # seconds; never fly on an old range sample
 RANGE_STARTUP_TIMEOUT = 3.0  # seconds; abort before takeoff if deck is silent
 
-K_RADIAL = 0.8             # proportional gain, distance error -> radial speed
+K_RADIAL = 0.8  # proportional gain, distance error -> radial speed
 
 # --- Tangential term is now ANGLE-based instead of a fixed linear speed ---
-ANGULAR_SPEED = 0.3        # rad/s, constant angular rate around the object
+ANGULAR_SPEED = 0.3  # rad/s, constant angular rate around the object
 MIN_RADIUS_FOR_CALC = 0.1  # meters, floor so tangential speed doesn't collapse
-                           # or spike if a reading is near zero / noisy
+# or spike if a reading is near zero / noisy
 USE_RADIAL_ERROR_DAMPING = True  # optional: shrink tangential term when
-                                 # badly off the desired standoff distance
+# badly off the desired standoff distance
 
-MAX_SPEED = 0.3            # m/s, safety cap on total commanded speed
-SEARCH_YAW_RATE = 30       # deg/s, spin rate when no object is detected
-ORBIT_DURATION = 40.0      # seconds to orbit before landing
+MAX_SPEED = 0.3  # m/s, safety cap on total commanded speed
+SEARCH_YAW_RATE = 30  # deg/s, spin rate when no object is detected
+ORBIT_DURATION = 40.0  # seconds to orbit before landing
 CONTROL_HZ = 10
 # ---------------------------------------------------------------------
 
 # Body-frame unit direction vectors for each sensor (x=forward, y=left)
 SENSOR_DIRECTIONS = {
-    'front': (1.0, 0.0),
-    'back': (-1.0, 0.0),
-    'left': (0.0, 1.0),
-    'right': (0.0, -1.0),
+    "front": (1.0, 0.0),
+    "back": (-1.0, 0.0),
+    "left": (0.0, 1.0),
+    "right": (0.0, -1.0),
 }
 
-_latest_ranges = {'front': None, 'back': None, 'left': None, 'right': None}
+_latest_ranges = {"front": None, "back": None, "left": None, "right": None}
 _last_range_update = None
 
 
@@ -83,8 +83,8 @@ def _range_callback(timestamp, data, logconf):
     global _last_range_update
     received_at = time.monotonic()
     received_range = False
-    for key in ('front', 'back', 'left', 'right'):
-        val = data.get(f'range.{key}')
+    for key in ("front", "back", "left", "right"):
+        val = data.get(f"range.{key}")
         if val is not None:
             _latest_ranges[key] = val / 1000.0
             received_range = True
@@ -93,9 +93,9 @@ def _range_callback(timestamp, data, logconf):
 
 
 def start_range_logging(scf):
-    log_config = LogConfig(name='Ranges', period_in_ms=int(1000 / CONTROL_HZ))
-    for key in ('front', 'back', 'left', 'right'):
-        log_config.add_variable(f'range.{key}', 'uint16_t')
+    log_config = LogConfig(name="Ranges", period_in_ms=int(1000 / CONTROL_HZ))
+    for key in ("front", "back", "left", "right"):
+        log_config.add_variable(f"range.{key}", "uint16_t")
     scf.cf.log.add_config(log_config)
     log_config.data_received_cb.add_callback(_range_callback)
     log_config.start()
@@ -119,7 +119,8 @@ def compute_velocity_command(now=None):
         return None
 
     valid = {
-        k: v for k, v in _latest_ranges.items()
+        k: v
+        for k, v in _latest_ranges.items()
         if v is not None and MIN_SENSOR_RANGE < v < MAX_SENSOR_RANGE
     }
 
@@ -214,48 +215,48 @@ def run_orbit(cf, duration, hz=CONTROL_HZ):
 def main():
     cflib.crtp.init_drivers()
 
-    with SyncCrazyflie(URI, cf=Crazyflie(rw_cache='./cache')) as scf:
+    with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         cf = scf.cf
 
-        print('Starting range sensor logging...')
+        print("Starting range sensor logging...")
         log_config = start_range_logging(scf)
         airborne = False
         try:
             if not wait_for_range_data():
                 raise RuntimeError(
-                    'No Multi-ranger telemetry received. Refusing to take off; '
-                    'check that the deck is fitted, enabled, and its firmware '
-                    'exports range.front/back/left/right.'
+                    "No Multi-ranger telemetry received. Refusing to take off; "
+                    "check that the deck is fitted, enabled, and its firmware "
+                    "exports range.front/back/left/right."
                 )
-            print(f'Multi-ranger active (m): {_latest_ranges}')
+            print(f"Multi-ranger active (m): {_latest_ranges}")
 
             try:
                 cf.platform.send_arming_request(True)
                 time.sleep(1.0)
             except Exception as exc:
                 # Older firmware may not expose the arming service.
-                print(f'Arming request skipped/failed: {exc}')
+                print(f"Arming request skipped/failed: {exc}")
 
-            print('Taking off...')
+            print("Taking off...")
             takeoff(cf, FLIGHT_HEIGHT)
             airborne = True
 
-            print('Searching for object and orbiting...')
+            print("Searching for object and orbiting...")
             run_orbit(cf, ORBIT_DURATION)
         finally:
             # Also covers Ctrl-C and a logging/control exception after lift-off.
             if airborne:
-                print('Landing...')
+                print("Landing...")
                 land(cf, FLIGHT_HEIGHT)
             cf.commander.send_stop_setpoint()
             log_config.stop()
 
-        print('Done.')
+        print("Done.")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print('\nEmergency stop triggered by user.')
+        print("\nEmergency stop triggered by user.")
         sys.exit(1)
