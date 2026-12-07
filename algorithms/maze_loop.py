@@ -54,6 +54,11 @@ except ImportError:  # run as a script from inside algorithms/
     from console import error, say, warn
 
 try:
+    from algorithms.battery import check_battery
+except ImportError:  # run as a script from inside algorithms/
+    from battery import check_battery
+
+try:
     from algorithms.reactive_nav import BEAM_DIRS_BODY, BEAM_FOV_DEG, BEAM_MAX_RANGE, rot, wrap_pi
 except ImportError:  # run as a script from inside algorithms/
     from reactive_nav import BEAM_DIRS_BODY, BEAM_FOV_DEG, BEAM_MAX_RANGE, rot, wrap_pi
@@ -652,7 +657,6 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
             "yaw": 0.0,
             "z": None,
             "zest": None,
-            "vbat": None,
             "roll": None,
             "pitch": None,
         }
@@ -662,7 +666,6 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
             ("kalman.stateY", "float"),
             ("stabilizer.yaw", "float"),
             ("range.zrange", "uint16_t"),
-            ("pm.vbat", "float"),
             ("kalman.stateZ", "float"),
         ]:
             lg.add_variable(name, kind)
@@ -672,7 +675,6 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
             est["y"] = data["kalman.stateY"]
             est["yaw"] = math.radians(data["stabilizer.yaw"])
             est["z"] = data["range.zrange"] / 1000.0  # raw down-range [m]
-            est["vbat"] = data["pm.vbat"]
             est["zest"] = data["kalman.stateZ"]
 
         scf.cf.log.add_config(lg)
@@ -693,13 +695,7 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
         except Exception as exc:
             warn(f"no attitude log ({exc}); crash check uses height only")
         time.sleep(0.5)
-        if est["vbat"] is not None:
-            say(f"battery {est['vbat']:.2f} V")
-            if est["vbat"] < 3.7:
-                warn(
-                    "battery low -- it may sag in flight and lose height and position "
-                    "tracking. Consider charging or swapping it."
-                )
+        check_battery(scf)
         try:
             arming = getattr(scf.cf, "supervisor", None) or scf.cf.platform
             arming.send_arming_request(True)
