@@ -3,13 +3,15 @@
     uv run python -m algorithms.astrophage_collection_script            # fly
     uv run python -m algorithms.astrophage_collection_script --dry-run  # print the route only
 
-Positions are in meters from HOME, converted from the inch measurements. Put
-the drone on HOME facing INTO the field, i.e. toward -x (the targets are at
-negative x). Map +y is then to its LEFT. Needs the Flow deck.
+Positions are measured in inches from the corner of the arena. The drone's
+center starts at HOME, facing INTO the field: map +y is straight ahead and
+map +x is to its LEFT. Needs the Flow deck.
 
 Before takeoff the route is planned with A* on a 1-inch grid, keeping
 CLEARANCE from every obstacle and from the edge of AREA. HOME is on the edge,
-so the route leaves and returns straight through HOME_ENTRY.
+so the route leaves and returns straight through HOME_ENTRY. A target that is
+itself too close to the edge (e.g. in a corner) is allowed: within EDGE_RADIUS
+of it the route may come closer than CLEARANCE to the edge.
 
 In flight the drone goes to each corner of the route with the high-level
 commander. Its own controller holds position and HEIGHT using the Flow deck;
@@ -31,18 +33,32 @@ try:
 except ImportError:  # run as a script from inside algorithms/
     from console import say
 
-TARGETS = [(-1.143, 0.6096), (-1.143, 1.651), (0.0, 1.7526)]
-# Each obstacle is (x_min, y_min, x_max, y_max).
+INCH = 0.0254  # [m]
+# Measured in inches; +y straight ahead from HOME, +x to the left.
+ARENA_IN = (55, 48)  # x, y
+TARGETS_IN = [(0, 48), (36, 46), (48, 15)]  # astrophage, visited in this order
+# (x, y, width): center and footprint of each obstacle, treated as a square
+# obstacle 2 sits against the x = 0 wall, so its center is at x = 3
+OBSTACLES_IN = [(8, 15, 4), (3, 36, 6), (20, 36, 4), (48, 36, 4), (32, 15, 4)]
+
+TARGETS = [(round(x * INCH, 4), round(y * INCH, 4)) for x, y in TARGETS_IN]
+# Each obstacle is (x_min, y_min, x_max, y_max) in meters.
 OBSTACLES = [
-    (-1.3462, 1.1684, -1.0922, 1.3208),
-    (-0.6604, 1.6256, -0.4826, 1.8034),
+    ((x - w / 2) * INCH, (y - w / 2) * INCH, (x + w / 2) * INCH, (y + w / 2) * INCH)
+    for x, y, w in OBSTACLES_IN
 ]
-AREA = (-1.397, 0.254, 0.0, 2.032)  # (x_min, x_max, y_min, y_max)
-HOME = (0.0, 0.0)
-HOME_ENTRY = (0.0, 0.254)
+AREA = (
+    0.0,
+    round(ARENA_IN[0] * INCH, 4),
+    0.0,
+    round(ARENA_IN[1] * INCH, 4),
+)  # (x_min, x_max, y_min, y_max)
+HOME = (2 * INCH, 2 * INCH)  # where the drone's center starts
+HOME_ENTRY = (6 * INCH, 6 * INCH)
 CELL = 0.0254
 CLEARANCE = 0.15
-HEIGHT = 0.3
+EDGE_RADIUS = 0.35  # [m] around a target on the edge, the edge margin is dropped
+HEIGHT = 0.25  # [m] about 10 in; keep under 1 ft
 SPEED = 0.3  # [m/s] between waypoints
 TAKEOFF_LANDING_SPEED = 0.1  # [m/s]
 HOVER_S = 4.0
@@ -161,7 +177,12 @@ def segment_has_clearance(start, end, obstacles, check_boundary=True):
 # ----------------------------------------------------------------------------
 
 
-def astar(start, goal, obstacles, enforce_boundary_clearance=False):
+def wall_ok(point, edge_targets=()):
+    """True if point keeps CLEARANCE from the edge or is near a target on the edge."""
+    return boundary_checker(*point) or any(math.dist(point, t) <= EDGE_RADIUS for t in edge_targets)
+
+
+def astar(start, goal, obstacles, enforce_boundary_clearance=False, edge_targets=()):
     """Shortest up/down/left/right path between cells, or None."""
     width = math.floor((AREA[1] - AREA[0]) / CELL + 1e-12)
     height = math.floor((AREA[3] - AREA[2]) / CELL + 1e-12)
@@ -173,7 +194,7 @@ def astar(start, goal, obstacles, enforce_boundary_clearance=False):
     ):
         return None
     if enforce_boundary_clearance and not (
-        boundary_checker(*to_meters(start)) and boundary_checker(*to_meters(goal))
+        wall_ok(to_meters(start), edge_targets) and wall_ok(to_meters(goal), edge_targets)
     ):
         return None
     frontier = [(0, start)]
@@ -191,7 +212,7 @@ def astar(start, goal, obstacles, enforce_boundary_clearance=False):
         for nxt in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
             if not (0 <= nxt[0] <= width and 0 <= nxt[1] <= height):
                 continue
-            if enforce_boundary_clearance and not boundary_checker(*to_meters(nxt)):
+            if enforce_boundary_clearance and not wall_ok(to_meters(nxt), edge_targets):
                 continue
             if is_blocked(nxt, obstacles):
                 continue
@@ -199,7 +220,7 @@ def astar(start, goal, obstacles, enforce_boundary_clearance=False):
                 to_meters(cell),
                 to_meters(nxt),
                 obstacles,
-                check_boundary=enforce_boundary_clearance,
+                check_boundary=False,  # both cells were checked above
             ):
                 continue
             new_cost = cost[cell] + 1
@@ -261,11 +282,21 @@ def plan(targets, obstacles, home_entry=None):
 
     legs = []
     here = entry_cell
+    last_edge = ()  # the last stop, if it is closer than CLEARANCE to the edge
     for index, stop in enumerate(targets):
         goal = _validate_point_in_area(stop, "Target")
         if is_blocked(goal, obstacles):
             raise SystemExit(f"Target {stop} is inside or too close to an obstacle.")
-        path = astar(here, goal, obstacles, enforce_boundary_clearance=True)
+        # Keep off the edge, except close to a target that is on it.
+        this_edge = () if boundary_checker(*to_meters(goal)) else (to_meters(goal),)
+        path = astar(
+            here,
+            goal,
+            obstacles,
+            enforce_boundary_clearance=True,
+            edge_targets=last_edge + this_edge,
+        )
+        last_edge = this_edge
         if path is None:
             raise SystemExit(f"No path to {stop}.")
         waypoints = corners(path)
@@ -274,7 +305,9 @@ def plan(targets, obstacles, home_entry=None):
         legs.append((stop, waypoints))
         here = goal
 
-    path = astar(here, entry_cell, obstacles, enforce_boundary_clearance=True)
+    path = astar(
+        here, entry_cell, obstacles, enforce_boundary_clearance=True, edge_targets=last_edge
+    )
     if path is None:
         raise SystemExit(f"No path back to HOME_ENTRY {home_entry}.")
     # corners() ends at the entry cell; use the exact HOME_ENTRY, then HOME.
@@ -314,8 +347,9 @@ def fly(legs):
         ) as pc:
             for i, (stop, waypoints) in enumerate(legs):
                 for x, y in waypoints:
-                    # Facing -x: the drone's forward is map -x, its left map +y.
-                    pc.go_to(-x, y, velocity=SPEED)
+                    # The drone faces map +y; its left is map +x. Its own
+                    # position starts at (0, 0) on HOME.
+                    pc.go_to(y - HOME[1], x - HOME[0], velocity=SPEED)
                 if i < len(legs) - 1:
                     say(f"Hovering at {stop} for {HOVER_S:g} s")
                     time.sleep(HOVER_S)
