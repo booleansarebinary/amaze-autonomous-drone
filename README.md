@@ -1,4 +1,4 @@
-# Mission 1: Orbit Tau Ceti
+# Mission 1: Orbit Adrian
 
 The drone flies out and orbits an object using the Multi-ranger.
 
@@ -11,4 +11,4 @@ From the repository root:
 
 ## Layout
 
-See docs/repo_layout.md. Mission notes are in docs/orbit_tau_ceti.md.
+See docs/repo_layout.md. Mission notes are in docs/orbit_adrian.md.
