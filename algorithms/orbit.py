@@ -23,20 +23,19 @@ try:
 except ImportError:  # run as a script from inside algorithms/
     from console import say
 try:
-    from algorithms.battery import check_battery
+    from algorithms.preflight import URI, preflight
 except ImportError:  # run as a script from inside algorithms/
-    from battery import check_battery
+    from preflight import URI, preflight
 
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.crazyflie.log import LogConfig
-from cflib.utils import uri_helper
 
 # ---------------------------------------------------------------------
 # CONFIG - edit these for your setup
 # ---------------------------------------------------------------------
-URI = uri_helper.uri_from_env(default="radio://0/80/2M/E7E7E7E7E7")
+DECKS = ("bcFlow2",)  # checked before takeoff
 
 # Coordinates of the stationary object, in your positioning system's frame (meters)
 OBJECT_X = 0.0
@@ -202,9 +201,10 @@ def main():
         raise ValueError("Flight settings must produce at least one setpoint per second.")
     cflib.crtp.init_drivers()
 
+    say(f"Connecting to {URI} ...")
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         cf = scf.cf
-        check_battery(scf)
+        preflight(scf, DECKS)
 
         say("Resetting estimator...")
         reset_estimator(scf)
@@ -273,5 +273,5 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        say("Emergency stop triggered by user.")
+        say("Ctrl+C -- emergency stop.")
         sys.exit(1)

@@ -1,12 +1,13 @@
 # Mission 3: Orbit Adrian
 
-The drone flies out and orbits an object using the Multi-ranger.
+The drone flies a circle around a fixed point, using the Flow deck position estimate.
 
 ## Run
 
 From the repository root:
 
     uv sync
+    uv run python dev_scripts/deck_check.py   # optional: check decks, floor and light
     uv run python main.py
 
 main.py runs algorithms/orbit.py. Output from every mission uses the same
