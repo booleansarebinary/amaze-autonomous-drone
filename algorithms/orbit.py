@@ -22,6 +22,10 @@ try:
     from algorithms.console import say
 except ImportError:  # run as a script from inside algorithms/
     from console import say
+try:
+    from algorithms.battery import check_battery
+except ImportError:  # run as a script from inside algorithms/
+    from battery import check_battery
 
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
@@ -200,6 +204,7 @@ def main():
 
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
         cf = scf.cf
+        check_battery(scf)
 
         say("Resetting estimator...")
         reset_estimator(scf)
