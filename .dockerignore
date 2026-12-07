@@ -1,0 +1,10 @@
+.git
+.venv
+.idea
+__pycache__
+*.pyc
+cache
+algorithms/cache
+algorithms/logs
+node_modules
+.DS_Store

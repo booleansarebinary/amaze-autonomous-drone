@@ -1,6 +1,16 @@
+# docker compose run --rm dev                 shell in the dev environment
+# docker compose run --rm dev <command>       run one command, e.g. the tests
 services:
-  drone-app:
+  dev:
     build: .
-    # If your application opens a web server/API, map the port here:
-    # ports:
-    #   - "8080:8080" 
+    working_dir: /app
+    init: true
+    stdin_open: true
+    tty: true
+    # The repository is shared with the container, so edits show up at once.
+    volumes:
+      - .:/app
+    # Linux only: uncomment to reach the Crazyradio from the container.
+    # On Mac and Windows, fly from the host with: uv run python main.py
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
