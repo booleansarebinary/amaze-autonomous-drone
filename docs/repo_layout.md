@@ -25,7 +25,8 @@ The full history of every deleted branch is kept as a tag named `archive/<branch
 README.md            what the mission is, how to run it, how to test it
 docs/<mission>.md    one outline doc for the mission
 main.py              runs the mission: uv run python main.py
-algorithms/          the mission's flight code; console.py is the shared output format
+algorithms/          the mission's flight code; console.py (output format) and
+                     battery.py (battery check) are shared
 tests/               unit tests, test_<module>.py
 dev_scripts/         helper scripts that are not part of a flight
 old/                 earlier versions, scratch scripts, logs, old docs
@@ -85,3 +86,6 @@ Dockerfile             dev environment; docker-compose.yml also runs the two web
     Linux; on Mac and Windows fly from the host with uv.
 13. Machine-specific IDE files are not tracked. `.idea/` is ignored except
     shared run configurations (`.idea/runConfigurations/`, `.run/`).
+14. Every mission calls `check_battery(scf)` from `algorithms/battery.py` right
+    after connecting. It prints the voltage and warns below 3.7 V. It only
+    warns; it never stops a takeoff. The file is the same on every branch.

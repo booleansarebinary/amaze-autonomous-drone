@@ -31,6 +31,10 @@ try:
     from algorithms.console import say
 except ImportError:  # run as a script from inside algorithms/
     from console import say
+try:
+    from algorithms.battery import check_battery
+except ImportError:  # run as a script from inside algorithms/
+    from battery import check_battery
 
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
@@ -287,6 +291,7 @@ def main(argv=None):
 
     cf = Crazyflie(rw_cache="./cache")
     with SyncCrazyflie(uri, cf=cf) as scf:
+        check_battery(scf)
         scf.cf.platform.send_arming_request(True)
         time.sleep(1.0)
         state = start_position_log(scf)
