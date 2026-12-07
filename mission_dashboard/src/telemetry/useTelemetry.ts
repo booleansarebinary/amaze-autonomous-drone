@@ -43,7 +43,7 @@ function batteryPercentFromVoltage(voltage: number): number {
  */
 export function parseTelemetryFrame(frame: string): TelemetryPatch | null {
   const payload: unknown = JSON.parse(frame)
-  if (!isObject(payload)) return null
+  if (!isObject(payload) || "eridGuess" in payload) return null // guesses are for the leaderboard
 
   if (isObject(payload.values)) {
     const voltage = finiteNumber(payload.values["drone.battery.voltage"])

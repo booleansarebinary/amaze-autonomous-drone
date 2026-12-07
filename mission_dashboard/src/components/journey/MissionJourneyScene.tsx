@@ -13,6 +13,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js"
 import {
   journeyMissions,
   LAUNCH_PROGRESS,
+  type JourneyMissionId,
   type JourneyWaypointState,
 } from "../../data/journeyMissions"
 import SpaceScenery from "./SpaceScenery"
@@ -37,7 +38,7 @@ type SceneProps = {
 }
 
 // How far apart the waypoints are. Every route point (and so every waypoint,
-// the star, the planet, the comet trench...) is multiplied by this.
+// Adrian, the planet, the comet trench...) is multiplied by this.
 const ROUTE_SCALE = 2.5
 // Ship speed in the world, relative to the original route. Travel time grows
 // by ROUTE_SCALE / TRAVEL_SPEED (about 1.9x). Raise it for quicker trips.
@@ -75,23 +76,34 @@ const routePoint = (progress: number, target?: THREE.Vector3) =>
 const routeTangent = (progress: number, target?: THREE.Vector3) =>
   routeCurve.getTangentAt(THREE.MathUtils.clamp(progress, 0, 1), target)
 
-const TAU_PROGRESS = journeyMissions[0].progress
-const RENDEZVOUS_PROGRESS = journeyMissions[1].progress
-const TRENCH_PROGRESS = journeyMissions[3].progress
-const PLANET_PROGRESS = journeyMissions[4].progress
+// Each mission's place in journeyMissions, and so on the route.
+const missionIndex = (id: JourneyMissionId) =>
+  journeyMissions.findIndex((mission) => mission.id === id)
+const ASTROPHAGE_INDEX = missionIndex("astrophage")
+const MEET_INDEX = missionIndex("meet-ryland")
+const ADRIAN_INDEX = missionIndex("adrian")
+const ZIGZAG_INDEX = missionIndex("zigzag")
+const ERID_INDEX = missionIndex("erid")
+
+const ASTROPHAGE_PROGRESS = journeyMissions[ASTROPHAGE_INDEX].progress
+const RENDEZVOUS_PROGRESS = journeyMissions[MEET_INDEX].progress
+const ADRIAN_PROGRESS = journeyMissions[ADRIAN_INDEX].progress
+const TRENCH_PROGRESS = journeyMissions[ZIGZAG_INDEX].progress
+const PLANET_PROGRESS = journeyMissions[ERID_INDEX].progress
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 
-// ---- Body sizes: the star (Tau Ceti) must be larger than the planet ----
-// Tau Ceti. Core sphere, glow shells and ring all scale with TAU_RADIUS.
-const TAU_RADIUS = 4.2 // was 1.85
-const TAU_SCALE = TAU_RADIUS / 1.85
-const TAU_OFFSET_Y = -(TAU_RADIUS + 0.85) // route passes just above the surface
-// Rocky stays outside a sphere of radius RADIUS * SQUASH around the star,
-// which is larger than the ring (4.2 * TAU_SCALE), so it never touches it.
-const TAU_ORBIT_RADIUS = 5 * TAU_SCALE
-const TAU_ORBIT_SQUASH = 0.9
-const TAU_ORBIT_LIFT = 1.5
-const TAU_CAMERA_SCALE = TAU_SCALE * 1.2
+// ---- Body sizes: Adrian must be larger than the planet (Erid) ----
+// Adrian. Core sphere, glow shells and ring all scale with ADRIAN_RADIUS.
+const ADRIAN_RADIUS = 4.2 // was 1.85
+const ADRIAN_SCALE = ADRIAN_RADIUS / 1.85
+// The route climbs steeply at Adrian, so it sits beside the route, not under it.
+const ADRIAN_GAP = 1.0 // [world units] from the route to its surface
+// The Hail Mary stays outside a sphere of radius RADIUS * SQUASH around it,
+// which is larger than the ring (4.2 * ADRIAN_SCALE), so it never touches it.
+const ADRIAN_ORBIT_RADIUS = 5 * ADRIAN_SCALE
+const ADRIAN_ORBIT_SQUASH = 0.9
+const ADRIAN_ORBIT_LIFT = 1.5
+const ADRIAN_CAMERA_SCALE = ADRIAN_SCALE * 1.2
 
 // Planet. Mesh radius, atmosphere and wireframe shell scale with PLANET_RADIUS.
 const PLANET_RADIUS = 2.4 // was 6.1
@@ -103,8 +115,11 @@ const PLANET_ORBIT_RADIUS = PLANET_RADIUS * 1.75
 const PLANET_ORBIT_SQUASH = 0.92
 const PLANET_CAMERA_SCALE = PLANET_ORBIT_RADIUS / 7.1
 
-const TAU_CENTER = routePoint(TAU_PROGRESS).add(
-  new THREE.Vector3(0, TAU_OFFSET_Y, 0),
+const ADRIAN_CENTER = routePoint(ADRIAN_PROGRESS).addScaledVector(
+  new THREE.Vector3()
+    .crossVectors(routeTangent(ADRIAN_PROGRESS), WORLD_UP)
+    .normalize(),
+  ADRIAN_RADIUS + ADRIAN_GAP,
 )
 const PLANET_CENTER = routePoint(PLANET_PROGRESS).add(
   new THREE.Vector3(0, PLANET_OFFSET_Y, 0),
@@ -126,18 +141,18 @@ const ROUTE_SPHERE = new THREE.Sphere()
 new THREE.Box3()
   .setFromPoints([
     ...Array.from({ length: 181 }, (_, index) => routePoint(index / 180)),
-    TAU_CENTER.clone().addScalar(TAU_ORBIT_RADIUS * 0.8),
-    TAU_CENTER.clone().addScalar(-TAU_ORBIT_RADIUS * 0.8),
+    ADRIAN_CENTER.clone().addScalar(ADRIAN_ORBIT_RADIUS * 0.8),
+    ADRIAN_CENTER.clone().addScalar(-ADRIAN_ORBIT_RADIUS * 0.8),
     PLANET_CENTER.clone().addScalar(PLANET_ORBIT_RADIUS),
     PLANET_CENTER.clone().addScalar(-PLANET_ORBIT_RADIUS),
   ])
   .getBoundingSphere(ROUTE_SPHERE)
 
 // Points the background scenery must stay away from: the route plus the
-// star and planet.
+// Adrian and the planet.
 const SCENERY_ANCHORS = [
   ...Array.from({ length: 241 }, (_, index) => routePoint(index / 240)),
-  TAU_CENTER,
+  ADRIAN_CENTER,
   PLANET_CENTER,
 ]
 
@@ -274,21 +289,21 @@ function RockyPlanet() {
   )
 }
 
-function TauCeti() {
+function Adrian() {
   const star = useRef<THREE.Group>(null)
   useFrame((_, delta) => {
     if (star.current) star.current.rotation.z += delta * 0.04
   })
   return (
-    <group position={routePoint(TAU_PROGRESS)}>
-      <group position={[0, TAU_OFFSET_Y, 0]} ref={star}>
+    <group position={ADRIAN_CENTER}>
+      <group ref={star}>
         <mesh>
-          <sphereGeometry args={[TAU_RADIUS, 48, 48]} />
+          <sphereGeometry args={[ADRIAN_RADIUS, 48, 48]} />
           <meshBasicMaterial color="#FFF2B2" />
         </mesh>
         {[2.5, 3, 3.7].map((radius, index) => (
           <mesh key={radius} rotation={[index * 0.7, 0.2, index]}>
-            <sphereGeometry args={[radius * 0.88 * TAU_SCALE, 32, 32]} />
+            <sphereGeometry args={[radius * 0.88 * ADRIAN_SCALE, 32, 32]} />
             <meshBasicMaterial
               blending={THREE.AdditiveBlending}
               color={index === 2 ? "#E96A5B" : "#F4C95D"}
@@ -300,7 +315,7 @@ function TauCeti() {
         ))}
         <mesh rotation={[1.12, 0.2, 0.3]}>
           <torusGeometry
-            args={[4.2 * TAU_SCALE, 0.025 * TAU_SCALE, 8, 128]}
+            args={[4.2 * ADRIAN_SCALE, 0.025 * ADRIAN_SCALE, 8, 128]}
           />
           <meshBasicMaterial
             blending={THREE.AdditiveBlending}
@@ -311,8 +326,8 @@ function TauCeti() {
         </mesh>
         <pointLight
           color="#FFF0A4"
-          intensity={160 * TAU_SCALE ** 2}
-          distance={24 * TAU_SCALE}
+          intensity={160 * ADRIAN_SCALE ** 2}
+          distance={24 * ADRIAN_SCALE}
         />
       </group>
     </group>
@@ -321,7 +336,7 @@ function TauCeti() {
 
 function AstrophageField({ active }: { active: boolean }) {
   const points = useRef<THREE.Points>(null)
-  const center = routePoint(0.575)
+  const center = routePoint(ASTROPHAGE_PROGRESS)
   const geometry = useMemo(() => {
     const count = 600
     const positions = new Float32Array(count * 3)
@@ -593,6 +608,8 @@ function JourneyShips({
   const hail = useRef<THREE.Group>(null)
   const rockyOrbitBlend = useRef(0)
   const hailOrbitBlend = useRef(0)
+  // Which body the Hail Mary orbits; kept while it eases out of the orbit.
+  const hailOrbitsAdrian = useRef(false)
   const tangent = useMemo(() => new THREE.Vector3(), [])
   const position = useMemo(() => new THREE.Vector3(), [])
   const side = useMemo(() => new THREE.Vector3(), [])
@@ -649,7 +666,7 @@ function JourneyShips({
     }
 
     const synchronized =
-      selectedIndex === 1 && arrived && !flight.current.traveling
+      selectedIndex === MEET_INDEX && arrived && !flight.current.traveling
     if (synchronized) {
       const drift = reducedMotion
         ? Math.sin(state.clock.elapsedTime * 0.35) * 0.025
@@ -658,11 +675,13 @@ function JourneyShips({
       hailPosition.y += drift
     }
 
-    const rockyHoldingOrbit =
-      !flight.current.traveling &&
-      (selectedIndex < 0 || (selectedIndex === 0 && arrived))
+    // Before launch Rocky orbits Erid; the Hail Mary orbits Adrian and Erid.
+    const rockyHoldingOrbit = !flight.current.traveling && selectedIndex < 0
     const hailHoldingOrbit =
-      !flight.current.traveling && selectedIndex === 4 && arrived
+      !flight.current.traveling &&
+      arrived &&
+      (selectedIndex === ADRIAN_INDEX || selectedIndex === ERID_INDEX)
+    if (hailHoldingOrbit) hailOrbitsAdrian.current = selectedIndex === ADRIAN_INDEX
     rockyOrbitBlend.current = THREE.MathUtils.damp(
       rockyOrbitBlend.current,
       rockyHoldingOrbit ? 1 : 0,
@@ -676,51 +695,38 @@ function JourneyShips({
       delta,
     )
 
-    const rockyOrbitCenter =
-      selectedIndex < 0 || progress < 0.1 ? PLANET_CENTER : TAU_CENTER
-    const rockyOnPlanet = rockyOrbitCenter === PLANET_CENTER
-    const rockyRadius = rockyOnPlanet ? PLANET_ORBIT_RADIUS : TAU_ORBIT_RADIUS
-    const rockySquash = rockyOnPlanet ? PLANET_ORBIT_SQUASH : TAU_ORBIT_SQUASH
     const rockyAngle =
       state.clock.elapsedTime * (reducedMotion ? 0.035 : 0.16) + 0.45
     orbitPosition(
-      rockyOrbitCenter,
+      PLANET_CENTER,
       rockyAngle,
-      rockyRadius,
+      PLANET_ORBIT_RADIUS,
       orbitTarget,
-      rockySquash,
+      PLANET_ORBIT_SQUASH,
     )
     orbitPosition(
-      rockyOrbitCenter,
+      PLANET_CENTER,
       rockyAngle + 0.015,
-      rockyRadius,
+      PLANET_ORBIT_RADIUS,
       orbitNext,
-      rockySquash,
+      PLANET_ORBIT_SQUASH,
     )
-    // Raise Rocky's orbit around Tau Ceti (planet orbit is unchanged).
-    // Tune TAU_ORBIT_LIFT to taste.
-    const rockyLift = rockyOnPlanet ? 0 : TAU_ORBIT_LIFT
-    orbitTarget.y += rockyLift
-    orbitNext.y += rockyLift
     rockyDirection.copy(orbitNext).sub(orbitTarget).normalize()
     rockyPosition.lerp(orbitTarget, rockyOrbitBlend.current)
 
     const hailAngle =
       state.clock.elapsedTime * (reducedMotion ? 0.028 : 0.12) + 1.1
-    orbitPosition(
-      PLANET_CENTER,
-      hailAngle,
-      PLANET_ORBIT_RADIUS,
-      orbitTarget,
-      PLANET_ORBIT_SQUASH,
-    )
-    orbitPosition(
-      PLANET_CENTER,
-      hailAngle + 0.015,
-      PLANET_ORBIT_RADIUS,
-      orbitNext,
-      PLANET_ORBIT_SQUASH,
-    )
+    const atAdrian = hailOrbitsAdrian.current
+    const hailCenter = atAdrian ? ADRIAN_CENTER : PLANET_CENTER
+    const hailRadius = atAdrian ? ADRIAN_ORBIT_RADIUS : PLANET_ORBIT_RADIUS
+    const hailSquash = atAdrian ? ADRIAN_ORBIT_SQUASH : PLANET_ORBIT_SQUASH
+    orbitPosition(hailCenter, hailAngle, hailRadius, orbitTarget, hailSquash)
+    orbitPosition(hailCenter, hailAngle + 0.015, hailRadius, orbitNext, hailSquash)
+    // Lift the orbit around Adrian clear of its ring. Tune ADRIAN_ORBIT_LIFT to taste.
+    if (atAdrian) {
+      orbitTarget.y += ADRIAN_ORBIT_LIFT
+      orbitNext.y += ADRIAN_ORBIT_LIFT
+    }
     hailDirection.copy(orbitNext).sub(orbitTarget).normalize()
     hailPosition.lerp(orbitTarget, hailOrbitBlend.current)
 
@@ -733,7 +739,7 @@ function JourneyShips({
 
     let dodgeBank = 0
     if (
-      selectedIndex === 3 &&
+      selectedIndex === ZIGZAG_INDEX &&
       (arrived || progress > RENDEZVOUS_PROGRESS + 0.22)
     ) {
       const phase = state.clock.elapsedTime * (reducedMotion ? 0.25 : 0.6)
@@ -778,7 +784,7 @@ function JourneyShips({
       hailQuaternion.multiply(bankQuaternion.setFromEuler(bankEuler))
       hail.current.quaternion.slerp(hailQuaternion, 1 - Math.exp(-delta * 5))
       hail.current.scale.setScalar(1)
-      hail.current.visible = progress > 0.275 || selectedIndex >= 1
+      hail.current.visible = progress > 0.275 || selectedIndex >= MEET_INDEX
     }
   })
 
@@ -947,11 +953,11 @@ function CameraRig({
     routePoint(progress, shipPosition)
     const preset =
       selectedIndex >= 0 ? journeyMissions[selectedIndex].camera : "planetOrbit"
-    if (selectedIndex < 0 || selectedIndex === 4) {
+    if (selectedIndex < 0 || selectedIndex === ERID_INDEX) {
       localFocus.copy(PLANET_CENTER)
-    } else if (selectedIndex === 0) {
-      localFocus.copy(TAU_CENTER)
-    } else if (selectedIndex === 1) {
+    } else if (selectedIndex === ADRIAN_INDEX) {
+      localFocus.copy(ADRIAN_CENTER)
+    } else if (selectedIndex === MEET_INDEX) {
       localFocus.copy(RENDEZVOUS_POINT)
     } else {
       localFocus.copy(shipPosition)
@@ -969,11 +975,11 @@ function CameraRig({
             : preset === "planetOrbit"
               ? 17.5
               : 9.6
-    // Frame the star and planet at their new sizes.
+    // Frame Adrian and the planet at their sizes.
     const focusScale =
-      selectedIndex === 0
-        ? TAU_CAMERA_SCALE
-        : selectedIndex < 0 || selectedIndex === 4
+      selectedIndex === ADRIAN_INDEX
+        ? ADRIAN_CAMERA_SCALE
+        : selectedIndex < 0 || selectedIndex === ERID_INDEX
           ? PLANET_CAMERA_SCALE
           : 1
     const localDistance = baseDistance * focusScale * Math.min(zoom, 2.2)
@@ -1007,7 +1013,7 @@ function CameraRig({
       targetFocus.z + Math.cos(azimuth) * horizontalDistance,
     )
 
-    if (!reducedMotion && selectedIndex === 3) {
+    if (!reducedMotion && selectedIndex === ZIGZAG_INDEX) {
       const nearMiss = Math.pow(
         Math.max(0, Math.sin(state.clock.elapsedTime * 3.9)),
         12,
@@ -1029,7 +1035,7 @@ function CameraRig({
     camera.lookAt(look)
     if (camera instanceof THREE.PerspectiveCamera) {
       const targetFov =
-        !reducedMotion && selectedIndex === 3 && overviewBlend < 0.2 ? 47 : 42
+        !reducedMotion && selectedIndex === ZIGZAG_INDEX && overviewBlend < 0.2 ? 47 : 42
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 3, delta)
       camera.updateProjectionMatrix()
     }
@@ -1124,10 +1130,10 @@ function SceneContent(props: SceneProps) {
         reducedMotion={props.reducedMotion}
       />
       <RockyPlanet />
-      <TauCeti />
-      <AstrophageField active={props.selectedIndex === 2} />
+      <Adrian />
+      <AstrophageField active={props.selectedIndex === ASTROPHAGE_INDEX} />
       <CometTrench
-        active={props.selectedIndex === 3}
+        active={props.selectedIndex === ZIGZAG_INDEX}
         reducedMotion={props.reducedMotion}
       />
       <JourneyRoute selectedIndex={props.selectedIndex} />

@@ -1,6 +1,7 @@
-# docker compose run --rm dev                  Python shell (telemetry scripts)
+# docker compose up telemetry                 fake telemetry on ws://localhost:8765
 # docker compose up mission_dashboard          http://localhost:8443
 # docker compose up leaderboard                http://localhost:5173
+# docker compose run --rm dev                  Python shell
 services:
   dev:
     build: .
@@ -10,13 +11,17 @@ services:
     tty: true
     volumes:
       - .:/app
-    # Telemetry websocket for the dashboards (ws://localhost:8765)
+
+  # Telemetry hub with fake data. It never connects to the drone.
+  telemetry:
+    build: .
+    working_dir: /app
+    init: true
+    command: python telemetry_server.py --fake
     ports:
       - "8765:8765"
-    # Linux only: uncomment to reach the Crazyradio from the container.
-    # On Mac and Windows, run the drone scripts from the host with uv.
-    # devices:
-    #   - /dev/bus/usb:/dev/bus/usb
+    volumes:
+      - .:/app
 
   mission_dashboard:
     image: node:22-slim

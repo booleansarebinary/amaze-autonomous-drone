@@ -1,5 +1,5 @@
 import type { Look } from "./art/characters";
-import { calculateError, rank, timestamp, type Player, type Attempt } from "./model";
+import { calculateError, MAX_TURN_DEG, rank, timestamp, type Player, type Attempt } from "./model";
 
 export interface ScoreInput {
   id: string;
@@ -11,6 +11,8 @@ export interface ScoreInput {
 export interface MissionState {
   version: 1;
   targetDistance: number | null;
+  /** Erid Docking: degrees turned left to reach the target (0 when not set). */
+  targetTurn?: number;
   unit: string;
   players: Player[];
   attempts: Attempt[];
@@ -28,6 +30,10 @@ export function normalizePhone(value: string): string {
   return phone;
 }
 
+function checkTurn(turn: number) {
+  if (!Number.isFinite(turn) || turn < 0 || turn > MAX_TURN_DEG) throw new Error(`Target turn must be 0 to ${MAX_TURN_DEG} degrees to the left.`);
+}
+
 /** Domain logic independent of the DOM, animation, and persistence. */
 export class Mission {
   private state: MissionState = { version: 1, targetDistance: null, unit: "cm", players: [], attempts: [] };
@@ -38,6 +44,7 @@ export class Mission {
   restore(state: MissionState) {
     if (!state || state.version !== 1 || !Array.isArray(state.players) || !Array.isArray(state.attempts)) throw new Error("Invalid mission data.");
     if (state.targetDistance !== null) calculateError(0, state.targetDistance);
+    if (state.targetTurn !== undefined) checkTurn(state.targetTurn);
     if (typeof state.unit !== "string" || !state.unit.trim() || state.unit.length > 12) throw new Error("Invalid distance unit.");
     const ids = new Set<string>(), attemptIds = new Set<string>();
     for (const player of state.players) {
@@ -56,14 +63,16 @@ export class Mission {
     this.state = structuredClone(state);
   }
 
-  configure(targetDistance: number, unit = "cm") {
+  configure(targetDistance: number, unit = "cm", targetTurn = 0) {
     calculateError(0, targetDistance);
+    checkTurn(targetTurn);
     if (!unit.trim() || unit.trim().length > 12) throw new Error("Enter a distance unit (up to 12 characters).");
-    if (this.state.attempts.length && (targetDistance !== this.state.targetDistance || unit.trim() !== this.state.unit)) {
+    if (this.state.attempts.length && (targetDistance !== this.state.targetDistance || unit.trim() !== this.state.unit || targetTurn !== (this.state.targetTurn ?? 0))) {
       throw new Error("The target and unit are locked after the first attempt. Start a new mission to change them.");
     }
     this.state.targetDistance = targetDistance;
     this.state.unit = unit.trim();
+    this.state.targetTurn = targetTurn;
   }
 
   /** `phone`: undefined keeps any number already on file, "" removes it, otherwise it is validated and stored. */

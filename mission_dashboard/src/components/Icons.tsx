@@ -2,7 +2,7 @@ import type { SVGProps } from "react"
 
 export type IconName = "arrowLeft" | "arrowRight" | "battery" | "check" | "close" | "drone" | "home" | "minus" | "pause" | "play" | "plus" | "retry" | "satellite" | "signal" | "stop" | "sun" | "moon" | "warning"
 
-type IconProps = SVGProps<SVGSVGElement> & { name: IconName size?: number }
+type IconProps = SVGProps<SVGSVGElement> & { name: IconName; size?: number }
 
 export default function Icon({ name, size = 18, ...props }: IconProps) {
   const common = {

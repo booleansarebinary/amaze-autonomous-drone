@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import DroneScene from "./components/DroneScene"
 import HomePage from "./components/HomePage"
+import { journeyMissions } from "./data/journeyMissions"
 import Icon, { type IconName } from "./components/Icons"
 import { scenarioLabels } from "./data/scenarios"
 import useTelemetry from "./telemetry/useTelemetry"
@@ -556,7 +557,7 @@ function Sparkline({ values }: { values: number[] }) {
   )
 }
 
-function Hero({ t, paused }: { t: Telemetry paused: boolean }) {
+function Hero({ t, paused }: { t: Telemetry; paused: boolean }) {
   const { roll, pitch, yaw } = t.attitude
   const speed = speedLevel(t.velocity)
   const history = useHistory(t.velocity)
@@ -852,9 +853,11 @@ function DockButton({
 function ControlDock({
   control,
   setControl,
+  onNextMission,
 }: {
   control: FlightControlState
   setControl: (control: FlightControlState) => void
+  onNextMission: () => void
 }) {
   const [emergencyArmed, setEmergencyArmed] = useState(false)
 
@@ -901,12 +904,16 @@ function ControlDock({
         label={emergencyArmed ? "Confirm stop" : "Emergency"}
         onClick={emergency}
       />
+      <span className="dock-divider" />
+      <DockButton icon="arrowRight" label="Next mission" onClick={onNextMission} />
     </nav>
   )
 }
 
 export default function App() {
   const [view, setView] = useState<"home" | "dashboard">("home")
+  // The journey mission last started; -1 is the launch point.
+  const [missionIndex, setMissionIndex] = useState(-1)
   const theme: ThemeMode = "dark"
   const [scenario, setScenario] = useState<Scenario>("normal")
   const [control, setControl] = useState<FlightControlState>("running")
@@ -1005,7 +1012,9 @@ export default function App() {
   if (view === "home") {
     return (
       <HomePage
-        onStart={() => {
+        startIndex={missionIndex}
+        onStart={(index) => {
+          setMissionIndex(index)
           startScenario("normal")
           setView("dashboard")
         }}
@@ -1052,7 +1061,15 @@ export default function App() {
       </div>
       <div className="dashboard-footer">
         {controlMessage && <p className="control-message" role="status">{controlMessage}</p>}
-        <ControlDock control={control} setControl={changeControl} />
+        <ControlDock
+          control={control}
+          onNextMission={() => {
+            // Back to the journey with the next mission selected (after the last, the launch point).
+            setMissionIndex((index) => (index + 1 < journeyMissions.length ? index + 1 : -1))
+            setView("home")
+          }}
+          setControl={changeControl}
+        />
         <div className={`flight-state state-${control}`} aria-hidden="true">
           {appStatus}
         </div>

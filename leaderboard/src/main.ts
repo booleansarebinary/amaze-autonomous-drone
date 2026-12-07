@@ -6,7 +6,8 @@ import { LeaderboardApi } from "./api";
 import { seed, startDemo, startPreview, newPlayer } from "./demo";
 import { calm } from "./ease";
 import { renderGallery } from "./gallery";
-import { renderParticipant } from "./participant";
+import { renderSetup } from "./setup";
+import { listenForGuesses } from "./eridGuesses";
 
 const params = new URLSearchParams(location.search);
 const host = document.getElementById("app")!;
@@ -14,10 +15,10 @@ const host = document.getElementById("app")!;
 if (params.get("view") === "gallery") {
   document.body.style.overflow = "auto";
   renderGallery(host);
-} else if (params.get("view") === "input" || params.get("view") === "setup") {
+} else if (params.get("view") === "setup") {
   const api = new LeaderboardApi(null);
   (window as unknown as { Leaderboard: LeaderboardApi }).Leaderboard = api;
-  renderParticipant(host, api, params.get("view") === "setup");
+  renderSetup(host, api);
 } else {
   const stage = createStage(host);
   const director = new Director(stage);
@@ -41,12 +42,16 @@ if (params.get("view") === "gallery") {
 
   const nav = document.createElement("nav");
   nav.className = "mission-nav";
-  nav.innerHTML = `<a href="?view=input">Enter a guess</a><a href="?view=setup">Mission setup</a><span>Best attempt · Submitted time in CST</span>`;
+  nav.innerHTML = `<a href="?view=setup">Mission setup</a><span>Best attempt · Submitted time in CST</span>`;
   document.body.appendChild(nav);
   const notice = document.createElement("div");
   notice.className = "mission-notice";
   const refresh = () => { notice.textContent = api.storageError || (!api.players().length ? "Waiting for the first guess" : ""); };
   api.onChange(refresh); refresh(); document.body.appendChild(notice);
+  // The live board scores Erid Docking guesses sent from the mission dashboard.
+  if (!source && !preview && !demo) {
+    listenForGuesses(api, params.get("hub") ?? "ws://localhost:8765", message => { notice.textContent = message; });
+  }
 
   addEventListener("keydown", e => {
     if ((demo || preview) && (e.key === "n" || e.key === "N")) newPlayer(api);

@@ -1,4 +1,4 @@
-export type JourneyMissionId = "orbit-tau-ceti" | "rendezvous" | "astrophage" | "trench-run" | "classroom"
+export type JourneyMissionId = "astrophage" | "meet-ryland" | "adrian" | "zigzag" | "erid"
 
 export type JourneyWaypointState = "completed" | "current" | "upcoming"
 
@@ -15,58 +15,59 @@ export type JourneyMission = {
 
 export const LAUNCH_PROGRESS = 0.018
 
+// The first letters of the titles spell AMAZE, in flight order.
 export const journeyMissions: JourneyMission[] = [
   {
-    id: "orbit-tau-ceti",
+    id: "astrophage",
     order: 1,
     code: "01",
-    title: "Orbit Tau Ceti",
+    title: "Astrophage Collection",
     description:
-      "Reach Tau Ceti and establish a stable observation orbit around the star.",
+      "Weave around the obstacles to collect every astrophage sample, then fly home.",
     progress: 0.205,
-    camera: "orbit",
+    camera: "close",
     panelSide: "right",
   },
   {
-    id: "rendezvous",
+    id: "meet-ryland",
     order: 2,
     code: "02",
-    title: "Rocky & Ryland rendezvous",
+    title: "Meet Ryland",
     description:
-      "Match velocity with the Hail Mary, align both ships, and complete the navigation handoff.",
+      "Find Ryland and mirror his every move. Cover the ship with a hand and it sinks gently to land.",
     progress: 0.39,
     camera: "flyby",
     panelSide: "left",
   },
   {
-    id: "astrophage",
+    id: "adrian",
     order: 3,
     code: "03",
-    title: "Collect the astrophage",
+    title: "Adrian Orbit",
     description:
-      "Enter the drifting astrophage bloom and draw a viable sample stream into containment.",
+      "Fly out to Adrian, find it, and hold a steady orbit around it before heading back.",
     progress: 0.575,
-    camera: "close",
+    camera: "orbit",
     panelSide: "right",
   },
   {
-    id: "trench-run",
+    id: "zigzag",
     order: 4,
     code: "04",
-    title: "Eridian Trench Run",
+    title: "Zigzag Galaxy Run",
     description:
-      "Thread the comet corridor at speed, banking through the only stable line home.",
+      "Zigzag through the galaxy maze along its walls, over or around the obstacles, and back to the start.",
     progress: 0.765,
     camera: "chase",
     panelSide: "left",
   },
   {
-    id: "classroom",
+    id: "erid",
     order: 5,
     code: "05",
-    title: "Classroom",
+    title: "Erid Docking",
     description:
-      "Return to Erid, establish a stable observation orbit, and complete the final handoff.",
+      "Guess the turn and the distance to Erid's docking zone, then watch the ship fly your guess and land.",
     progress: 0.965,
     camera: "planetOrbit",
     panelSide: "right",

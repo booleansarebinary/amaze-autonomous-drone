@@ -18,6 +18,8 @@ export interface Entry extends Omit<Player, "phone"> {
 }
 
 export const MAX_SHOWN = 20;
+/** Erid Docking turns left only, up to this many degrees (MAX_TURN in docking.py). */
+export const MAX_TURN_DEG = 90;
 
 /** Equal errors share a competition rank. IDs only stabilize their display order. */
 export function rank(entries: Iterable<Omit<Entry, "rank">>, limit = MAX_SHOWN): Entry[] {
@@ -36,6 +38,20 @@ export function calculateError(guess: number, target: number): number {
   const error = Math.abs(guess - target) / target * 100;
   if (!Number.isFinite(error)) throw new Error("Distance is too large.");
   return error;
+}
+
+/**
+ * Erid Docking score: where a guess (turn left, then fly forward) would land,
+ * measured from where the target turn and distance land, as a percentage of
+ * the target distance. 0 is a perfect dock.
+ */
+export function missPercent(turnDeg: number, distance: number, targetTurnDeg: number, targetDistance: number): number {
+  if (!Number.isFinite(turnDeg) || turnDeg < 0 || turnDeg > MAX_TURN_DEG) throw new Error(`Turn must be 0 to ${MAX_TURN_DEG} degrees to the left.`);
+  if (!Number.isFinite(targetTurnDeg) || targetTurnDeg < 0 || targetTurnDeg > MAX_TURN_DEG) throw new Error(`Target turn must be 0 to ${MAX_TURN_DEG} degrees to the left.`);
+  calculateError(distance, targetDistance); // same checks on the distances
+  const point = (deg: number, d: number) => [d * Math.cos(deg * Math.PI / 180), d * Math.sin(deg * Math.PI / 180)];
+  const [x, y] = point(turnDeg, distance), [tx, ty] = point(targetTurnDeg, targetDistance);
+  return Math.hypot(x - tx, y - ty) / targetDistance * 100;
 }
 
 export function timestamp(value: string | number = Date.now()): string {

@@ -90,7 +90,7 @@ function DroneModel({ roll, pitch, yaw, speed, paused }: ModelProps) {
         child.castShadow = true
         child.receiveShadow = true
         const wasArray = Array.isArray(child.material)
-        const materials = wasArray ? child.material : [child.material]
+        const materials: THREE.Material[] = wasArray ? child.material : [child.material]
         const tintedMaterials = materials.map((source) => {
           const material = source.clone() as THREE.MeshStandardMaterial
           const name = material.name.toLowerCase()

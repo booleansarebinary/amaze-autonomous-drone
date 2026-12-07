@@ -157,3 +157,23 @@ test("optional phone number is stored privately and never reaches the leaderboar
   copy.restore(mission.snapshot());
   assert.equal(copy.snapshot().players.find(p => p.name === "Dee").phone, "+1 512 555 0199");
 });
+
+test("Erid Docking scores the miss distance as a percentage of the target distance", async () => {
+  const { missPercent } = await import(modelUrl);
+  assert.equal(missPercent(30, 40, 30, 40), 0);
+  assert.equal(missPercent(0, 30, 0, 40), 25); // straight ahead, 10 in short
+  assert.ok(Math.abs(missPercent(90, 40, 0, 40) - Math.SQRT2 * 100) < 1e-9); // straight left instead of ahead
+  assert.throws(() => missPercent(91, 40, 0, 40));
+  assert.throws(() => missPercent(0, 40, 0, 0));
+});
+
+test("the target turn is saved and locked like the distance", () => {
+  const mission = new Mission(look), player = mission.register("Ada");
+  mission.configure(41.2, "in", 29.1);
+  assert.equal(mission.snapshot().targetTurn, 29.1);
+  assert.throws(() => mission.configure(41.2, "in", 91));
+  mission.submitGuess(player.id, 40);
+  assert.throws(() => mission.configure(41.2, "in", 30));
+  const copy = new Mission(look); copy.restore(mission.snapshot());
+  assert.equal(copy.snapshot().targetTurn, 29.1);
+});

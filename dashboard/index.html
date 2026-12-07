@@ -1,34 +1,32 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Open MCT Tutorials</title>
+    <meta charset="utf-8">
+    <title>AMAZE Telemetry (Open MCT)</title>
+    <!-- Open MCT comes from openmct-tutorial/ (run npm install there once). -->
     <script src="../openmct-tutorial/node_modules/openmct/dist/openmct.js"></script>
-    <script src="../openmct-tutorial/lib/http.js"></script>
-    <script src="dictionary-plugin.js"></script>
     <script src="crazyflie-telemetry-plugin.js"></script>
-    <!-- <script src="historical-telemetry-plugin.js"></script>
-    <script src="realtime-telemetry-plugin.js"></script> -->
     <script>
         openmct.setAssetPath('../openmct-tutorial/node_modules/openmct/dist');
         openmct.install(openmct.plugins.LocalStorage());
         openmct.install(openmct.plugins.MyItems());
         openmct.install(openmct.plugins.UTCTimeSystem());
         openmct.time.setClock('local');
-        openmct.time.setClockOffsets({start: -15 * 60 * 1000, end: 0});
+        openmct.time.setClockOffsets({start: -2 * 60 * 1000, end: 0}); // last 2 minutes
         openmct.time.setTimeSystem('utc');
         openmct.install(openmct.plugins.Espresso());
 
-        openmct.install(DictionaryPlugin());
-        openmct.install(CrazyflieTelemetryPlugin());
-        // openmct.install(HistoricalTelemetryPlugin());
-        // openmct.install(RealtimeTelemetryPlugin());
+        // Live roll, pitch and yaw from the telemetry hub (telemetry_server.py).
+        const crazyflie = CrazyflieTelemetryPlugin();
+        openmct.install(crazyflie);
         document.addEventListener('DOMContentLoaded', () => {
-            openmct.start();
+            // Open on the stacked plot of every value rather than the empty "My Items".
+            if (!location.hash) location.hash = '#/browse/crazyflie:root/crazyflie:all';
+            crazyflie.ready.then(() => openmct.start());
         });
     </script>
 </head>
 <body>
     <div id="app"></div>
-    <h1>Test</h1>   
 </body>
 </html>

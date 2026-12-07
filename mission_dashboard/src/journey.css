@@ -737,3 +737,89 @@
     transition-duration: 1ms !important;
   }
 }
+
+/* Mission 5 guess form (DockingGuessForm.tsx) */
+.docking-guess {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.docking-guess label {
+  display: grid;
+  gap: 5px;
+}
+
+.docking-guess label:first-child {
+  grid-column: 1 / -1;
+}
+
+.docking-guess label span {
+  color: var(--j-muted);
+  font: 700 9px/1 "Space Mono", monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.docking-guess input {
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 11px;
+  color: #f1f0f5;
+  background: rgb(255 255 255 / 6%);
+  font-size: 13px;
+}
+
+.docking-guess input:focus {
+  border-color: #7f8fd4;
+  outline: none;
+}
+
+.docking-guess button {
+  grid-column: 1 / -1;
+  min-height: 38px;
+  border: 1px solid rgb(127 143 212 / 55%);
+  border-radius: 11px;
+  color: #f1f0f5;
+  background: rgb(127 143 212 / 16%);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.docking-guess button:hover {
+  background: rgb(127 143 212 / 28%);
+}
+
+.docking-guess p {
+  grid-column: 1 / -1;
+  color: #f4c95d;
+}
+
+.docking-guess ol {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  max-height: 132px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.docking-guess li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 5%);
+  font-size: 12px;
+}
+
+.docking-guess li span {
+  color: var(--j-muted);
+  font-family: "Space Mono", monospace;
+}

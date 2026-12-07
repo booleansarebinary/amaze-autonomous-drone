@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { journeyMissions } from "../data/journeyMissions"
+import DockingGuessForm from "./DockingGuessForm"
 import Icon from "./Icons"
 import MissionJourneyScene from "./journey/MissionJourneyScene"
 
@@ -9,8 +10,14 @@ const ZOOM_STEP = 0.35
 const clampZoom = (value: number) =>
   Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value))
 
-export default function HomePage({ onStart }: { onStart: () => void }) {
-  const [selectedIndex, setSelectedIndex] = useState(-1)
+export default function HomePage({
+  startIndex,
+  onStart,
+}: {
+  startIndex: number
+  onStart: (missionIndex: number) => void
+}) {
+  const [selectedIndex, setSelectedIndex] = useState(startIndex)
   const [arrived, setArrived] = useState(false)
   const [intro, setIntro] = useState(true)
   const [acknowledged, setAcknowledged] = useState(false)
@@ -19,7 +26,7 @@ export default function HomePage({ onStart }: { onStart: () => void }) {
   const [zoom, setZoom] = useState(1)
   const cameraOrbit = useRef({ azimuth: 0, elevation: 0 })
   const waypointLabels = useRef<HTMLDivElement>(null)
-  const pointers = useRef(new Map<number, { x: number y: number }>())
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
   const pinchDistance = useRef(0)
   const selected = selectedIndex >= 0 ? journeyMissions[selectedIndex] : null
 
@@ -40,7 +47,7 @@ export default function HomePage({ onStart }: { onStart: () => void }) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLElement && event.target.closest("button"))
+      if (event.target instanceof HTMLElement && event.target.closest("button, input"))
         return
       if (event.key === "ArrowRight") {
         event.preventDefault()
@@ -65,7 +72,7 @@ export default function HomePage({ onStart }: { onStart: () => void }) {
   function startMission() {
     if (acknowledged) return
     setAcknowledged(true)
-    window.setTimeout(onStart, 480)
+    window.setTimeout(() => onStart(selectedIndex), 480)
   }
 
   function pointerDown(event: React.PointerEvent<HTMLDivElement>) {
@@ -205,6 +212,7 @@ export default function HomePage({ onStart }: { onStart: () => void }) {
           </div>
           <h1>{selected.title}</h1>
           <p>{selected.description}</p>
+          {selected.id === "erid" && <DockingGuessForm />}
           <button
             className={acknowledged ? "acknowledged" : ""}
             disabled={acknowledged}

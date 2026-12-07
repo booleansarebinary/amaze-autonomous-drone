@@ -50,10 +50,11 @@ README.md
 docs/dashboard.md      outline doc
 mission_dashboard/     React mission dashboard (was "Mission Dashboard")
 leaderboard/           leaderboard app (was amaze-leaderboard)
-dashboard/             Open MCT plugins and telemetry scripts
+dashboard/             Open MCT page and plugin
+telemetry_server.py    telemetry hub the dashboards connect to; never connects to the drone
 openmct-tutorial/      Open MCT install that dashboard/index.html loads; keep it beside dashboard/
 old/                   earlier versions, scratch scripts, unused third-party copies
-Dockerfile             dev environment; docker-compose.yml also runs the two web apps
+Dockerfile             dev environment; docker-compose.yml also runs the hub and the two web apps
 ```
 
 ## Rules
