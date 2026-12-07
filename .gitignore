@@ -222,3 +222,7 @@ cache/
 algorithms/cache/
 algorithms/logs/
 .DS_Store
+
+# Machine-specific IDE files; shared run configurations stay tracked
+.idea/*
+!.idea/runConfigurations/

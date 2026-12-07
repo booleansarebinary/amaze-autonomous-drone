@@ -43,11 +43,15 @@ It stops early when:
 from __future__ import annotations
 
 import math
-import sys
 from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
+
+try:
+    from algorithms.console import error, say, warn
+except ImportError:  # run as a script from inside algorithms/
+    from console import error, say, warn
 
 try:
     from algorithms.reactive_nav import BEAM_DIRS_BODY, BEAM_FOV_DEG, BEAM_MAX_RANGE, rot, wrap_pi
@@ -616,19 +620,17 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
         from cflib.positioning.motion_commander import MotionCommander
         from cflib.utils.multiranger import Multiranger
     except ImportError:
-        print("cflib is not installed.  pip install cflib", file=sys.stderr)
+        error("cflib is not installed.  pip install cflib")
         return 1
     import time
 
     gains = MazeGains()
     ctrl = MazeLoopController(SIDE, gains)
     dt = 1.0 / RATE_HZ
-    print("=" * 60)
-    print(" MODE: FLIGHT -- this will take off")
-    print(f"   uri {URI}   height {HEIGHT:.2f} m   wall on the {SIDE}")
-    print(f"   standoff {gains.standoff:.2f} m   speed {gains.v_cruise:.2f} m/s")
-    print("   Take off on a straight, square to the corridor, ~standoff from the wall.")
-    print("=" * 60)
+    say("MODE: FLIGHT -- this will take off")
+    say(f"uri {URI}   height {HEIGHT:.2f} m   wall on the {SIDE}")
+    say(f"standoff {gains.standoff:.2f} m   speed {gains.v_cruise:.2f} m/s")
+    say("Take off on a straight, square to the corridor, ~standoff from the wall.")
 
     cflib.crtp.init_drivers()
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
@@ -638,11 +640,11 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
         ]:
             try:
                 if not int(scf.cf.param.get_value(param, timeout=2.0)):
-                    print(f"{label} not detected. Aborting.", file=sys.stderr)
+                    error(f"{label} not detected. Aborting.")
                     return 1
-                print(f"  {label}: detected")
+                say(f"{label}: detected")
             except Exception:
-                print(f"  ! could not verify {label}")
+                warn(f"could not verify {label}")
 
         est = {
             "x": 0.0,
@@ -689,13 +691,13 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
             att.data_received_cb.add_callback(_on_att)
             att.start()
         except Exception as exc:
-            print(f"  ! no attitude log ({exc}); crash check uses height only")
+            warn(f"no attitude log ({exc}); crash check uses height only")
         time.sleep(0.5)
         if est["vbat"] is not None:
-            print(f"  battery {est['vbat']:.2f} V")
+            say(f"battery {est['vbat']:.2f} V")
             if est["vbat"] < 3.7:
-                print(
-                    "  ! battery low -- it may sag in flight and lose height and position "
+                warn(
+                    "battery low -- it may sag in flight and lose height and position "
                     "tracking. Consider charging or swapping it."
                 )
         try:
@@ -711,14 +713,12 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
             time.sleep(0.6)
             overhead = pre.up
         if overhead is not None and overhead < need:
-            print(
-                f"  ! only {overhead:.2f} m above the drone on the ground; need at least "
+            warn(
+                f"only {overhead:.2f} m above the drone on the ground; need at least "
                 f"{need:.2f} m. Clear what is overhead. Not taking off."
             )
             return 1
-        print(
-            f"  overhead clear: {'nothing in range' if overhead is None else f'{overhead:.2f} m'}"
-        )
+        say(f"overhead clear: {'nothing in range' if overhead is None else f'{overhead:.2f} m'}")
 
         def emergency_stop(why: str):
             stopper = getattr(scf.cf, "supervisor", None)
@@ -727,7 +727,7 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
             for _ in range(3):
                 stopper.send_emergency_stop()
                 time.sleep(0.02)
-            print(f"  !!! {why} -- MOTORS CUT. Power-cycle the drone before the next flight.")
+            error(f"{why} -- MOTORS CUT. Power-cycle the drone before the next flight.")
 
         watch = CeilingWatch(HEIGHT)
         try:
@@ -744,14 +744,14 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
                 # position runs away, so never start the maze from there.
                 if est["z"] is None or est["z"] < 0.5 * HEIGHT:
                     z = "unknown" if est["z"] is None else f"{est['z']:.2f} m"
-                    print(
-                        f"  ! did not take off (height {z}). Check the battery, then "
+                    warn(
+                        f"did not take off (height {z}). Check the battery, then "
                         "power-cycle the drone (it locks after a crash) and retry."
                     )
                     return 1
-                print(f"  airborne at {est['z']:.2f} m")
-                print(
-                    f"  climbing over blocked corridors allowed up to "
+                say(f"airborne at {est['z']:.2f} m")
+                say(
+                    f"climbing over blocked corridors allowed up to "
                     f"{min(HEIGHT + gains.max_climb, WALL_HEIGHT - 0.12):.2f} m"
                 )
                 origin = np.array([est["x"], est["y"]])
@@ -778,7 +778,7 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
                             overhead_close + 1 if mr.up is not None and mr.up < LAND_OVERHEAD else 0
                         )
                         if overhead_close >= 3:
-                            print("Obstacle overhead -- landing.")
+                            say("Obstacle overhead -- landing.")
                             break
                         ranges = {
                             "front": mr.front,
@@ -800,16 +800,17 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
                             mc._thread._z_base += shift
                         watch.height = z_cmd + soft.offset
                         if state != last_state:
-                            print(
-                                f"  t={now - t0:5.1f}s {state:13s} "
+                            say(
+                                f"t={now - t0:5.1f}s "
                                 f"pos=({pos[0]:+.2f},{pos[1]:+.2f}) "
                                 f"travel={ctrl.front} wall={ctrl.wall} turns={ctrl.net_turns:+d} "
                                 f"up={-1.0 if mr.up is None else mr.up:.2f} "
-                                f"z={-1.0 if est['zest'] is None else est['zest']:.2f}"
+                                f"z={-1.0 if est['zest'] is None else est['zest']:.2f}",
+                                state,
                             )
                             last_state = state
                         if state in (ctrl.DONE, ctrl.ABORT):
-                            print(f"  {state}: {ctrl.reason} -- landing.")
+                            say(f"{ctrl.reason} -- landing.", state)
                             break
                         # Hold the takeoff heading; walls stay square to the beams.
                         yaw_rate = float(np.clip(2.0 * wrap_pi(yaw0 - yaw), -1.0, 1.0))
@@ -821,17 +822,17 @@ def fly(t_limit: float = TIME_LIMIT) -> int:
                         )
                         time.sleep(max(0.0, dt - (time.monotonic() - now)))
                     else:
-                        print("Time limit -- landing.")
+                        say("Time limit -- landing.")
                 except KeyboardInterrupt:
-                    print("Ctrl+C -- landing.")
+                    say("Ctrl+C -- landing.")
                 mc.stop()
         except Exception as exc:
-            print(f"\nERROR in flight loop: {exc}", file=sys.stderr)
-            print("If airborne, kill power at the battery.", file=sys.stderr)
+            error(f"in flight loop: {exc}")
+            error("If airborne, kill power at the battery.")
             return 1
         finally:
             lg.stop()
-    print("Done.")
+    say("Done.")
     return 0
 
 
