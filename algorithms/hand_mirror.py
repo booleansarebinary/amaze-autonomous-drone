@@ -27,6 +27,11 @@ import sys
 import time
 from collections import deque
 
+try:
+    from algorithms.console import say
+except ImportError:  # run as a script from inside algorithms/
+    from console import say
+
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
 from cflib.crazyflie.log import LogConfig
@@ -309,7 +314,7 @@ def main(argv=None):
                         if (
                             height is not None and height > KILL_HEIGHT
                         ) or commanded_z > KILL_HEIGHT:
-                            print("Above %.1f m, landing..." % KILL_HEIGHT)
+                            say("Above %.1f m, landing..." % KILL_HEIGHT)
                             break
                         vx, vy, vz = follower.step(
                             dt,
@@ -337,9 +342,9 @@ def main(argv=None):
                         time.sleep(LOOP_DT)
 
                 except KeyboardInterrupt:
-                    print("Landing...")
+                    say("Landing...")
 
-        print("Demo terminated!")
+        say("Demo terminated!")
     return 0
 
 
