@@ -8,17 +8,15 @@ from dataclasses import dataclass
 
 from docking import play_round
 
+
 @dataclass
 class Zone:
     measured_distance: float
     measured_angle: float
 
+
 # TODO: PLACEHOLDER VALUES, FIND ZONES AND MEASURE ONCE ARENA IS PRINTED
-ZONES = [
-    Zone(1, 0),
-    Zone(5, -20),
-    Zone(2.6, 137.5)
-]
+ZONES = [Zone(1, 0), Zone(5, -20), Zone(2.6, 137.5)]
 
 if __name__ == "__main__":
     target_angle = 0
@@ -27,7 +25,7 @@ if __name__ == "__main__":
     while True:
         try:
             idx = int(input(f"What zone do you want to aim for (1-{len(ZONES)} inclusive)? ")) - 1
-            if (idx < 0 or idx >= len(ZONES)):
+            if idx < 0 or idx >= len(ZONES):
                 raise IndexError()
             selected_zone = ZONES[idx]
             target_distance = selected_zone.measured_distance
@@ -56,5 +54,7 @@ if __name__ == "__main__":
         if result.angle_error_pct is None:
             print(f"Angle error:    {result.angle_error_deg:.1f} deg (target is 0 deg, no % error)")
         else:
-            print(f"Angle error:    {result.angle_error_pct:.1f}% ({result.angle_error_deg:.1f} deg)")
+            print(
+                f"Angle error:    {result.angle_error_pct:.1f}% ({result.angle_error_deg:.1f} deg)"
+            )
         print(f"Distance error: {result.distance_error_pct:.1f}% ({result.distance_error_m:.2f} m)")

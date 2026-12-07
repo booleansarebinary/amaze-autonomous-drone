@@ -51,6 +51,7 @@ def percent_error(guess: float, target: float) -> float | None:
         return None
     return abs(guess - target) / abs(target) * 100.0
 
+
 def score_guesses(
     guess_angles: list[float],
     guess_distances: list[float],
@@ -58,8 +59,8 @@ def score_guesses(
     target_distance: float = DEFAULT_TARGET_DISTANCE,
 ) -> list[RoundResult]:
     """Compare a guess with the target without flying."""
-    if (len(guess_angles) != len(guess_distances)):
-            raise ValueError("Angles list length does not match distances list length.")
+    if len(guess_angles) != len(guess_distances):
+        raise ValueError("Angles list length does not match distances list length.")
     results = []
     for i in range(0, len(guess_angles)):
         guess_angle = guess_angles[i]
@@ -69,10 +70,11 @@ def score_guesses(
                 target_angle=target_angle,
                 target_distance=target_distance,
                 guess_angle=guess_angle,
-                guess_distance=guess_distance
+                guess_distance=guess_distance,
             )
         )
     return results
+
 
 def score_guess(
     guess_angle: float,
@@ -111,13 +113,13 @@ def play_round(
 
 def dock(angles: list[float], distances: list[float]) -> None:
     """Turn by `angle` degrees, then fly `distance` meters forwards in the new heading."""
-    if (len(angles) != len(distances)):
+    if len(angles) != len(distances):
         raise ValueError("Angles list length does not match distances list length.")
     for i in range(0, len(angles)):
         if not math.isfinite(angles[i]):
-                raise ValueError("Angles must all be a finite number of degrees.")
+            raise ValueError("Angles must all be a finite number of degrees.")
         if not math.isfinite(distances[i]) or distances[i] <= 0:
-                raise ValueError("Distances must all be a positive, finite number of meters.")
+            raise ValueError("Distances must all be a positive, finite number of meters.")
 
     cflib.crtp.init_drivers()
     with SyncCrazyflie(URI, cf=Crazyflie(rw_cache="./cache")) as scf:
@@ -137,14 +139,14 @@ def dock(angles: list[float], distances: list[float]) -> None:
                     mc.turn_right(-angles[i])
 
                 time.sleep(0.2)
-                
+
                 mc.forward(distances[i], velocity=SPEED)
             time.sleep(1)
             with MotionCommander(scf, default_height=HEIGHT) as mc:
                 mc.back(distances[i], velocity=SPEED)
 
                 time.sleep(0.2)
-                
+
                 if angles[i] > 0:
                     mc.turn_right(angles[i])
                 elif angles[i] < 0:
