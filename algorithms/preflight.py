@@ -1,12 +1,16 @@
-"""Radio address and checks after connecting, the same on every mission.
+"""Radio address and checks around connecting, the same on every mission.
 
-    preflight(scf, decks)   prints "Connected.", checks each deck, reads the battery
+    recover_if_locked()     before connecting: clears a crash left by the last run,
+                            and reboots the drone over the radio if it is still locked
+    preflight(scf, decks)   after connecting: prints "Connected.", checks each deck,
+                            reads the battery
 
 A missing deck stops the mission before takeoff. A low battery only warns.
 To fly another drone, set CFLIB_URI, e.g. CFLIB_URI=radio://0/80/2M/E7E7E7E7E8
 """
 
 import os
+import time
 
 try:
     from algorithms.console import error, say, warn
@@ -16,6 +20,32 @@ except ImportError:  # run as a script from inside algorithms/
 URI = os.environ.get("CFLIB_URI", "radio://0/80/2M/E7E7E7E7E7")
 LOW_VOLTS = 3.7  # below this the battery may sag in flight
 DECK_NAMES = {"bcFlow2": "Flow deck", "bcMultiranger": "Multi-ranger"}
+
+
+def recover_if_locked(uri=URI):
+    """Clear a crashed/locked drone left behind by a previous run.
+
+    After a crash or motors cut in flight, the firmware supervisor is
+    'locked' and refuses to fly until the drone is rebooted. Detect that and
+    reboot it over the radio. Call after cflib.crtp.init_drivers(), before
+    connecting for the flight.
+    """
+    from cflib.crazyflie import Crazyflie
+    from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
+    from cflib.utils.power_switch import PowerSwitch
+
+    with SyncCrazyflie(uri, cf=Crazyflie(rw_cache="./cache")) as scf:
+        supervisor = scf.cf.supervisor
+        if supervisor.is_crashed:
+            warn("Drone reports a crash -- sending crash recovery request.")
+            supervisor.send_crash_recovery_request()
+            time.sleep(0.5)
+        locked = supervisor.is_locked
+
+    if locked:
+        warn("Drone is locked from the previous run -- rebooting it over the radio...")
+        PowerSwitch(uri).stm_power_cycle()
+        time.sleep(4.0)  # give the firmware time to boot and the decks to init
 
 
 def preflight(scf, decks):
