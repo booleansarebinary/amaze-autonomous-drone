@@ -23,6 +23,7 @@ import math
 import time
 
 from websockets.asyncio.server import broadcast, serve
+from websockets.exceptions import ConnectionClosed
 
 HOST = "0.0.0.0"  # also reachable from outside a Docker container
 PORT = 8765
@@ -67,6 +68,8 @@ async def handle_client(websocket) -> None:
         async for message in websocket:
             last_relayed = time.monotonic()
             broadcast(clients - {websocket}, message)
+    except ConnectionClosed:
+        pass  # a page closed or reloaded without saying goodbye; nothing to do
     finally:
         clients.discard(websocket)
         print(f"Client disconnected. Clients: {len(clients)}")

@@ -15,6 +15,7 @@ any code does.
 | mission4_zip_through_the_galaxy | Mission 4: zip through the galaxy (maze) |
 | mission5_dock_at_erid | Mission 5: dock at Erid |
 | dashboard_main | Mission dashboard, leaderboard and Open MCT telemetry |
+| dev | dashboard_main plus copies of all five missions, run from the dashboard |
 | old_algorithms, old_dashboard | Work from old branches, one folder per branch |
 
 The full history of every deleted branch is kept as a tag named `archive/<branch>`.
@@ -55,6 +56,22 @@ telemetry_server.py    telemetry hub the dashboards connect to; never connects t
 openmct-tutorial/      Open MCT install that dashboard/index.html loads; keep it beside dashboard/
 old/                   earlier versions, scratch scripts, unused third-party copies
 Dockerfile             dev environment; docker-compose.yml also runs the hub and the two web apps
+```
+
+## Folders on dev
+
+The same as dashboard_main, plus the five missions. Flight code is still
+changed on the mission branches and copied here.
+
+```
+start.py               starts everything: uv run python start.py [--fake]
+main.py                runs a mission: uv run python main.py <1-5>
+mission_runner.py      runs the missions when the dashboard asks (through the hub)
+missions/common/       console.py and preflight.py from the branches, and telemetry.py
+                       (sends battery, attitude and position to the hub; started by preflight)
+missions/<branch>/     the mission's scripts from algorithms/ on its branch
+                       (mission5 also has fly_guesses.py: flies the dashboard's guesses)
+dev_scripts/           fake_mission1.py, fake_mission5.py (no drone), deck_check.py
 ```
 
 ## Rules

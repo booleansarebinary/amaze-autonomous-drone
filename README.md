@@ -1,8 +1,48 @@
-# Mission Dashboard
+# AMAZE: missions and dashboards
 
-The mission dashboard, the leaderboard, and the Open MCT telemetry view for the
-AMAZE drone missions. None of them connects to the drone. Telemetry comes from
-the telemetry hub, `telemetry_server.py`; for now it makes up fake data.
+The five drone missions, the mission dashboard, the leaderboard, and the Open
+MCT telemetry view. Nothing in the browser connects to the drone: everything
+goes through the telemetry hub, `telemetry_server.py`, and only the mission
+runner starts missions (and so uses the radio).
+
+## Run everything
+
+    uv sync                             # once, and after pulling
+    uv run python start.py              # with the drone
+    uv run python start.py --fake       # no drone: fake telemetry and flights
+
+This starts the hub, the mission runner, the dashboard, the leaderboard and
+Open MCT in one terminal and prints their addresses. The first time, it tells
+you which `npm install` / `pnpm install` to run. Ctrl+C stops everything; a
+mission that is flying lands first.
+
+- Stop mission on the dashboard only lands the mission; everything else keeps
+  running and the next mission can start.
+- Each mission connects to the drone when it starts and disconnects when it
+  ends, so the drone can be switched off and on between missions. A mission
+  started while the drone is off fails with a message; press Start again once
+  it is on.
+
+The sections below run each part on its own.
+
+## Missions (missions/)
+
+    uv run python main.py 1      # 1 Astrophage Collection ... 5 Erid Docking
+
+Each mission's scripts are copies from its branch (mission1_collect_the_astrophage
+and so on). Change flight code on the branch, then copy it here. Every mission
+sends battery, attitude and position to the hub once connected
+(missions/common/telemetry.py); if the hub is not running it flies anyway.
+
+## Mission runner (mission_runner.py)
+
+    uv run python mission_runner.py           # on the laptop with the Crazyradio
+    uv run python mission_runner.py --fake    # fake flights, no drone
+
+Start Mission on the dashboard's journey asks the runner to run that mission;
+for Erid Docking it flies the round's guesses. Stop mission (bottom bar, click
+twice) sends the mission Ctrl+C, so it lands the way Ctrl+C in a terminal does.
+The mission's status, flight time and console lines show on the dashboard.
 
 ## Telemetry hub (telemetry_server.py)
 
@@ -10,7 +50,8 @@ the telemetry hub, `telemetry_server.py`; for now it makes up fake data.
     uv run python telemetry_server.py --fake
 
 Serves ws://localhost:8765. Without `--fake` it only passes on what clients
-send it, so a mission script can later send its telemetry there.
+send it (missions, the runner, the dashboard). With `--fake` it makes up
+telemetry whenever no mission is sending.
 
 ## Mission dashboard (mission_dashboard/)
 
@@ -23,9 +64,9 @@ AMAZE). Erid Docking takes the players' guesses: a turn to the left (0-90
 degrees) and a distance in inches. Each guess goes through the hub to the
 leaderboard, so the hub has to be running.
 
-The telemetry screen runs on built-in simulated data. Click "Dummy feed" in the
-top bar to stream from the hub instead. To change the hub's address, copy
-`.env.example` to `.env.local`.
+The flight screen shows what the drone sends while a mission flies: battery,
+roll/pitch/yaw on the 3D drone, and height; plus the mission's status, flight
+time and log. To use another hub, copy `.env.example` to `.env.local`.
 
 ## Leaderboard (leaderboard/)
 

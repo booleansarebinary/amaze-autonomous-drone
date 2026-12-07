@@ -1692,15 +1692,71 @@ select:focus-visible {
   content: "";
 }
 
-.flight-state.state-paused::before,
-.flight-state.state-returning::before {
+.flight-state.state-idle::before,
+.flight-state.state-stopping::before,
+.flight-state.state-stopped::before {
   background: var(--warning);
   box-shadow: 0 0 8px var(--warning);
 }
 
-.flight-state.state-emergency::before {
+.flight-state.state-failed::before {
   background: var(--critical);
   box-shadow: 0 0 8px var(--critical);
+}
+
+/* Mission card: flight time, the runner's status, what the mission is */
+.flight-time {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.flight-time span {
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.flight-time strong {
+  font: 700 34px/1 "Space Mono", monospace;
+}
+
+.mission-status {
+  margin: 12px 0 0;
+  font: 700 11px/1.35 "Space Mono", monospace;
+}
+
+.mission-description {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Mission log: the runner's last console lines */
+.mission-log {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.mission-log li:last-child {
+  color: var(--text, inherit);
+}
+
+.mission-log-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .sr-only {

@@ -2,6 +2,7 @@
 
     uv run python telemetry_server.py --fake     # in another terminal
     uv run python dev_scripts/fake_mission5.py
+    uv run python dev_scripts/fake_mission5.py --guess 30 40 --guess 45 36   # no questions
 
 Asks the same questions as Mission 5 (algorithms/docking_input.py on the
 mission5_dock_at_erid branch), flies each guess without a drone (turn left,
@@ -9,6 +10,7 @@ fly forward, land there), sends the telemetry to the hub, and scores the
 guesses the same way.
 """
 
+import argparse
 import asyncio
 import json
 import math
@@ -132,6 +134,17 @@ def score(name, guess_angle, guess_distance, target_angle, target_distance):
     )
 
 
+async def fly_guesses(guesses) -> None:
+    """Fly the given (turn, inches) guesses, like main.py 5 --guess does."""
+    async with connect(HUB) as hub:
+        drone = FakeDrone(hub)
+        for i, (angle, inches) in enumerate(guesses, 1):
+            drone.player = i
+            print(f"Flying player {i}: turn {angle:.0f} deg left, {inches:.0f} in", flush=True)
+            await drone.fly(min(angle, MAX_TURN), inches * INCH)
+        print("Done.", flush=True)
+
+
 async def main() -> None:
     async with connect(HUB) as hub:
         drone = FakeDrone(hub)
@@ -168,8 +181,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--guess", action="append", nargs=2, type=float, metavar=("TURN", "INCHES"))
+    guesses = parser.parse_args().guess
     try:
-        asyncio.run(main())
+        asyncio.run(fly_guesses(guesses) if guesses else main())
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.")
     except OSError:

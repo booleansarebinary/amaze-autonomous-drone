@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react"
+import { HUB_URL } from "../hub"
 
 // Mission 5 (Erid Docking): each player guesses how far to turn left and how
 // far to fly. Each guess is sent through the telemetry hub to the leaderboard,
-// which scores it, and kept in this browser for the list below. Sending guesses
-// to the drone (algorithms/docking_input.py on mission5_dock_at_erid) comes later.
+// which scores it, and kept in this browser as this round's list. Start Mission
+// sends the round's guesses to the mission runner, which flies them.
 
 export type DockingGuess = {
   name: string
@@ -14,10 +15,6 @@ export type DockingGuess = {
 
 const MAX_TURN_DEG = 90 // same cap as MAX_TURN in docking.py
 const STORAGE_KEY = "amaze-erid-guesses-v1"
-const HUB_URL =
-  (import.meta.env.VITE_TELEMETRY_URL as string | undefined) ??
-  (import.meta.env.VITE_DUMMY_TELEMETRY_URL as string | undefined) ??
-  "ws://localhost:8765"
 
 /** Send a guess to the leaderboard through the hub; resolves false if the hub is not running. */
 function sendToLeaderboard(guess: DockingGuess): Promise<boolean> {
@@ -30,6 +27,13 @@ function sendToLeaderboard(guess: DockingGuess): Promise<boolean> {
     }
     socket.onerror = () => resolve(false)
   })
+}
+
+/** This round's guesses, emptying the list for the next round. */
+export function takeRoundGuesses(): DockingGuess[] {
+  const guesses = loadGuesses().reverse() // in the order they were made
+  localStorage.removeItem(STORAGE_KEY)
+  return guesses
 }
 
 function loadGuesses(): DockingGuess[] {
