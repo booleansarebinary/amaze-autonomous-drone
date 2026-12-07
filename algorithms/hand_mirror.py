@@ -32,9 +32,9 @@ try:
 except ImportError:  # run as a script from inside algorithms/
     from console import say
 try:
-    from algorithms.battery import check_battery
+    from algorithms.preflight import URI, preflight
 except ImportError:  # run as a script from inside algorithms/
-    from battery import check_battery
+    from preflight import URI, preflight
 
 import cflib.crtp
 from cflib.crazyflie import Crazyflie
@@ -43,7 +43,7 @@ from cflib.crazyflie.syncCrazyflie import SyncCrazyflie
 from cflib.positioning.motion_commander import MotionCommander
 from cflib.utils.multiranger import Multiranger
 
-URI = "radio://0/80/2M"
+DECKS = ("bcFlow2", "bcMultiranger")  # checked before takeoff
 
 logging.basicConfig(level=logging.ERROR)
 
@@ -290,8 +290,9 @@ def main(argv=None):
     cflib.crtp.init_drivers(enable_debug_driver=False)
 
     cf = Crazyflie(rw_cache="./cache")
+    say(f"Connecting to {uri} ...")
     with SyncCrazyflie(uri, cf=cf) as scf:
-        check_battery(scf)
+        preflight(scf, DECKS)
         scf.cf.platform.send_arming_request(True)
         time.sleep(1.0)
         state = start_position_log(scf)
@@ -347,9 +348,9 @@ def main(argv=None):
                         time.sleep(LOOP_DT)
 
                 except KeyboardInterrupt:
-                    say("Landing...")
+                    say("Ctrl+C -- landing.")
 
-        say("Demo terminated!")
+        say("Done.")
     return 0
 
 

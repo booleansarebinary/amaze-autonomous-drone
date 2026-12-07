@@ -7,6 +7,7 @@ The drone follows a hand with its range sensors, inside a fence, with a paddle o
 From the repository root:
 
     uv sync
+    uv run python dev_scripts/deck_check.py   # optional: check decks, floor and light
     uv run python main.py
 
 main.py runs algorithms/hand_mirror.py. Output from every mission uses the same
