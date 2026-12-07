@@ -20,12 +20,17 @@ import numpy as np
 
 try:
     from algorithms.maze_loop import MazeGains, MazeLoopController
-    from algorithms.reactive_nav import (BEAM_FOV_DEG, BEAM_MAX_RANGE, Rect, SimWorld, rot,
-                              simulate_ranger)
+    from algorithms.reactive_nav import (
+        BEAM_FOV_DEG,
+        BEAM_MAX_RANGE,
+        Rect,
+        SimWorld,
+        rot,
+        simulate_ranger,
+    )
 except ImportError:  # run as a script from inside algorithms/
     from maze_loop import MazeGains, MazeLoopController
-    from reactive_nav import (BEAM_FOV_DEG, BEAM_MAX_RANGE, Rect, SimWorld, rot,
-                              simulate_ranger)
+    from reactive_nav import BEAM_FOV_DEG, BEAM_MAX_RANGE, Rect, SimWorld, rot, simulate_ranger
 
 SIM_GAINS = dict(standoff=0.35, v_cruise=0.22, range_median=1, max_altitude=None)
 
@@ -49,12 +54,16 @@ def scenario_ring_island():
 
 def scenario_notched():
     """Uneven corridor widths, an L-shaped island and bumps on the border."""
-    w = SimWorld([0, 0], [5, 4], rects=[
-        Rect([1.1, 1.0], [3.9, 1.8]),       # island, long part
-        Rect([3.1, 1.8], [3.9, 2.8]),       # island, L leg
-        Rect([2.0, 3.6], [2.6, 4.0]),       # bump on the top border
-        Rect([0.0, 2.0], [0.3, 2.6]),       # bump on the left border
-    ])
+    w = SimWorld(
+        [0, 0],
+        [5, 4],
+        rects=[
+            Rect([1.1, 1.0], [3.9, 1.8]),  # island, long part
+            Rect([3.1, 1.8], [3.9, 2.8]),  # island, L leg
+            Rect([2.0, 3.6], [2.6, 4.0]),  # bump on the top border
+            Rect([0.0, 2.0], [0.3, 2.6]),  # bump on the left border
+        ],
+    )
     return "notched", w, np.array([2.5, 0.35]), "right"
 
 
@@ -73,10 +82,11 @@ def scenario_near_end():
 @dataclass
 class Block(Rect):
     """A box standing on the floor, h metres tall. Plain Rects are full height."""
+
     h: float = math.inf
 
 
-WALL_H = 0.45   # simulated maze wall height [m]
+WALL_H = 0.45  # simulated maze wall height [m]
 
 
 def _track(obstacles):
@@ -97,26 +107,37 @@ def scenario_obs_post():
 def scenario_obs_free():
     """Tall block right on the drone's line, too close to the wall to pass
     that side: go around it on the island side."""
-    return ("obs_free", _track([Block([1.6, 2.55], [1.8, 2.75], 0.6)]),
-            np.array([2.0, 0.35]), "right")
+    return (
+        "obs_free",
+        _track([Block([1.6, 2.55], [1.8, 2.75], 0.6)]),
+        np.array([2.0, 0.35]),
+        "right",
+    )
 
 
 def _narrow(obstacles):
     """3.2 x 2.4 m loop with 0.6 m corridors, like the real maze."""
-    return SimWorld([0, 0], [3.2, 2.4],
-                    rects=[Block([0.6, 0.6], [2.6, 1.8], WALL_H)] + obstacles)
+    return SimWorld([0, 0], [3.2, 2.4], rects=[Block([0.6, 0.6], [2.6, 1.8], WALL_H)] + obstacles)
 
 
 def scenario_obs_span():
     """28 cm block filling a 0.6 m corridor: the only way on is over."""
-    return ("obs_span", _narrow([Block([2.2, 0.0], [2.35, 0.6], 0.28)]),
-            np.array([1.2, 0.28]), "right")
+    return (
+        "obs_span",
+        _narrow([Block([2.2, 0.0], [2.35, 0.6], 0.28)]),
+        np.array([1.2, 0.28]),
+        "right",
+    )
 
 
 def scenario_obs_tall_span():
     """Full-height block filling the corridor: climb fails, it turns back."""
-    return ("obs_tall_span", _narrow([Block([2.2, 0.0], [2.35, 0.6], 0.6)]),
-            np.array([1.2, 0.28]), "right")
+    return (
+        "obs_tall_span",
+        _narrow([Block([2.2, 0.0], [2.35, 0.6], 0.6)]),
+        np.array([1.2, 0.28]),
+        "right",
+    )
 
 
 OBSTACLE_SCENARIOS = {
@@ -139,13 +160,27 @@ SCENARIOS.update(OBSTACLE_SCENARIOS)
 SCENARIO_GAINS = {"obs_span": dict(standoff=0.28), "obs_tall_span": dict(standoff=0.28)}
 
 
-def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
-             dt: float = 1 / 15, t_limit: float = 240.0, tau: float = 0.25,
-             drone_radius: float = 0.09, sensor_delay: float = 0.0,
-             range_noise: float = 0.0, spike_rate: float = 0.0, odom_scale: float = 0.0,
-             odom_walk: float = 0.0, yaw: float = 0.0, seed: int = 0,
-             height: float = 0.32, ceiling: float = 1.8, body: float = 0.03,
-             min_range: float = 0.0):
+def simulate(
+    world: SimWorld,
+    start,
+    side: str,
+    gains: MazeGains | None = None,
+    dt: float = 1 / 15,
+    t_limit: float = 240.0,
+    tau: float = 0.25,
+    drone_radius: float = 0.09,
+    sensor_delay: float = 0.0,
+    range_noise: float = 0.0,
+    spike_rate: float = 0.0,
+    odom_scale: float = 0.0,
+    odom_walk: float = 0.0,
+    yaw: float = 0.0,
+    seed: int = 0,
+    height: float = 0.32,
+    ceiling: float = 1.8,
+    body: float = 0.03,
+    min_range: float = 0.0,
+):
     """Fly the controller in a simulated maze.
 
     Heights: rects are Blocks of height h (plain Rects are full height). The
@@ -169,12 +204,15 @@ def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
     t = 0.0
     collided = False
     tan_half = math.tan(math.radians(BEAM_FOV_DEG / 2))
-    z_cmd = z_est = height          # MotionCommander target / estimator height
-    below_f = 0.0                   # estimator's lagged view of the surface height
+    z_cmd = z_est = height  # MotionCommander target / estimator height
+    below_f = 0.0  # estimator's lagged view of the surface height
 
     def surface(p):
-        tops = [getattr(r, "h", math.inf) for r in world.rects
-                if np.all(p >= r.lo) and np.all(p <= r.hi)]
+        tops = [
+            getattr(r, "h", math.inf)
+            for r in world.rects
+            if np.all(p >= r.lo) and np.all(p <= r.hi)
+        ]
         tops = [h for h in tops if math.isfinite(h)]
         return max(tops, default=0.0)
 
@@ -187,8 +225,10 @@ def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
                 seen.append(r)
             if h > z_true - body:
                 solid.append(r)
-        return (SimWorld(world.bounds_lo, world.bounds_hi, seen),
-                SimWorld(world.bounds_lo, world.bounds_hi, solid))
+        return (
+            SimWorld(world.bounds_lo, world.bounds_hi, seen),
+            SimWorld(world.bounds_lo, world.bounds_hi, solid),
+        )
 
     while True:
         z_true = z_est + below_f
@@ -198,8 +238,10 @@ def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
             ranges = {k: v + rng.normal(0.0, range_noise) for k, v in ranges.items()}
         if spike_rate > 0:
             # Single-frame bogus short returns, as the VL53L1x sometimes gives.
-            ranges = {k: (rng.uniform(0.02, 0.3) if rng.random() < spike_rate else v)
-                      for k, v in ranges.items()}
+            ranges = {
+                k: (rng.uniform(0.02, 0.3) if rng.random() < spike_rate else v)
+                for k, v in ranges.items()
+            }
         ranges["up"] = min(BEAM_MAX_RANGE, ceiling - z_true)
         # Too close for the ToF: no valid reading, which cflib gives as None.
         ranges = {k: (None if v is not None and v < min_range else v) for k, v in ranges.items()}
@@ -246,23 +288,43 @@ def simulate(world: SimWorld, start, side: str, gains: MazeGains | None = None,
 
 def plot_runs(runs, save=None):
     import matplotlib
+
     if save:
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
     fig, axes = plt.subplots(1, len(runs), figsize=(4.6 * len(runs), 4.4), squeeze=False)
-    colors = {MazeLoopController.FOLLOW: "#0b8043", MazeLoopController.CLEAR: "#e37400",
-              MazeLoopController.AROUND: "#e37400", MazeLoopController.SETTLE: "#c5221f",
-              MazeLoopController.SEEK_WALL: "#1f77b4", MazeLoopController.RETURN: "#1f77b4",
-              MazeLoopController.CLIMB: "#7b1fa2", MazeLoopController.DESCEND: "#7b1fa2"}
+    colors = {
+        MazeLoopController.FOLLOW: "#0b8043",
+        MazeLoopController.CLEAR: "#e37400",
+        MazeLoopController.AROUND: "#e37400",
+        MazeLoopController.SETTLE: "#c5221f",
+        MazeLoopController.SEEK_WALL: "#1f77b4",
+        MazeLoopController.RETURN: "#1f77b4",
+        MazeLoopController.CLIMB: "#7b1fa2",
+        MazeLoopController.DESCEND: "#7b1fa2",
+    }
     for ax, (name, world, start, log) in zip(axes[0], runs):
         for r in world.rects:
             low = math.isfinite(getattr(r, "h", math.inf)) and r.h < 0.4
-            ax.add_patch(Rectangle(r.lo, *(r.hi - r.lo), facecolor="#d08b00" if low else "#555",
-                                   alpha=0.5 if low else 0.35))
-        ax.add_patch(Rectangle(world.bounds_lo, *(world.bounds_hi - world.bounds_lo),
-                               fill=False, lw=2, edgecolor="#555"))
+            ax.add_patch(
+                Rectangle(
+                    r.lo,
+                    *(r.hi - r.lo),
+                    facecolor="#d08b00" if low else "#555",
+                    alpha=0.5 if low else 0.35,
+                )
+            )
+        ax.add_patch(
+            Rectangle(
+                world.bounds_lo,
+                *(world.bounds_hi - world.bounds_lo),
+                fill=False,
+                lw=2,
+                edgecolor="#555",
+            )
+        )
         pos = log["pos"]
         for state, color in colors.items():
             mask = np.array([s == state for s in log["state"]])
@@ -270,9 +332,13 @@ def plot_runs(runs, save=None):
                 ax.plot(pos[mask, 0], pos[mask, 1], ".", ms=2, color=color, label=state)
         ax.scatter(*start, marker="^", s=80, c="#0b8043", zorder=5, label="start")
         ax.scatter(*pos[-1], marker="x", s=80, c="#c5221f", zorder=5, label="stop")
-        verdict = "lap done" if log["finished"] else ("COLLIDED" if log["collided"] else log["reason"])
-        ax.set_title(f"{name}: {verdict}\n{log['duration']:.0f} s, stop error "
-                     f"{log['final_error']:.2f} m", fontsize=10)
+        verdict = (
+            "lap done" if log["finished"] else ("COLLIDED" if log["collided"] else log["reason"])
+        )
+        ax.set_title(
+            f"{name}: {verdict}\n{log['duration']:.0f} s, stop error {log['final_error']:.2f} m",
+            fontsize=10,
+        )
         ax.set_aspect("equal")
         ax.set_xlim(world.bounds_lo[0] - 0.1, world.bounds_hi[0] + 0.1)
         ax.set_ylim(world.bounds_lo[1] - 0.1, world.bounds_hi[1] + 0.1)
@@ -294,14 +360,19 @@ def stress(trials: int = 100, seed: int = 3):
     for k in range(trials):
         name = list(SCENARIOS)[k % len(SCENARIOS)]
         _, world, start, side = SCENARIOS[name]()
-        log = simulate(world, start, side,
-                       sim_gains(range_median=3, **SCENARIO_GAINS.get(name, {})),
-                       range_noise=rng.uniform(0.0, 0.03),
-                       sensor_delay=rng.uniform(0.0, 0.15), min_range=0.15,
-                       odom_scale=rng.uniform(-0.05, 0.05),
-                       odom_walk=rng.uniform(0.0, 0.03),
-                       yaw=math.radians(rng.uniform(-4, 4)),
-                       seed=int(rng.integers(1 << 30)))
+        log = simulate(
+            world,
+            start,
+            side,
+            sim_gains(range_median=3, **SCENARIO_GAINS.get(name, {})),
+            range_noise=rng.uniform(0.0, 0.03),
+            sensor_delay=rng.uniform(0.0, 0.15),
+            min_range=0.15,
+            odom_scale=rng.uniform(-0.05, 0.05),
+            odom_walk=rng.uniform(0.0, 0.03),
+            yaw=math.radians(rng.uniform(-4, 4)),
+            seed=int(rng.integers(1 << 30)),
+        )
         key = "finished" if log["finished"] else ("collided" if log["collided"] else "other")
         outcomes[key] += 1
         clearances.append(float(log["clearance"].min()))
@@ -323,11 +394,15 @@ def main():
     for name, make in SCENARIOS.items():
         label, world, start, side = make()
         log = simulate(world, start, side, sim_gains(**SCENARIO_GAINS.get(name, {})))
-        verdict = "lap done" if log["finished"] else ("COLLIDED" if log["collided"] else log["reason"])
-        print(f"{label:12s} {verdict:10s} {log['duration']:6.1f} s  path {log['path_length']:5.2f} m  "
-              f"turns {log['net_turns']:+d}  stop error {log['final_error']:.2f} m  "
-              f"min clearance {log['clearance'].min():.2f} m  landmark {log['landmark'][0]}  "
-              f"{'climbed, ' if log['climbed'] else ''}max height {log['z'].max():.2f} m")
+        verdict = (
+            "lap done" if log["finished"] else ("COLLIDED" if log["collided"] else log["reason"])
+        )
+        print(
+            f"{label:12s} {verdict:10s} {log['duration']:6.1f} s  path {log['path_length']:5.2f} m  "
+            f"turns {log['net_turns']:+d}  stop error {log['final_error']:.2f} m  "
+            f"min clearance {log['clearance'].min():.2f} m  landmark {log['landmark'][0]}  "
+            f"{'climbed, ' if log['climbed'] else ''}max height {log['z'].max():.2f} m"
+        )
         runs.append((label, world, start, log))
     plot_runs(runs)
 

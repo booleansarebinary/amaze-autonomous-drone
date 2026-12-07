@@ -1,4 +1,5 @@
 """Regressions for maze_loop (controller and safety) using maze_sim; no hardware."""
+
 import math
 import unittest
 
@@ -45,8 +46,8 @@ class TurnBookkeepingTests(unittest.TestCase):
             c.step(near, [0, 0], 1 / 15)
         for _ in range(10):
             v, state = c.step(dict(near, right=None), [0, 0], 1 / 15)
-            self.assertGreater(v[1], 0.0)           # away from the right wall
-            self.assertNotEqual(state, c.CLEAR)     # not mistaken for a corner
+            self.assertGreater(v[1], 0.0)  # away from the right wall
+            self.assertNotEqual(state, c.CLEAR)  # not mistaken for a corner
 
     def test_far_dropout_still_counts_as_clear(self):
         c = ml.MazeLoopController("right", sim.sim_gains(range_median=3))
@@ -57,8 +58,9 @@ class TurnBookkeepingTests(unittest.TestCase):
 
     def test_missing_readings_count_as_clear(self):
         c = ml.MazeLoopController("right", sim.sim_gains())
-        v, state = c.step({"front": None, "back": 0.0, "left": float("nan"), "right": 0.35},
-                          [0, 0], 0.05)
+        v, state = c.step(
+            {"front": None, "back": 0.0, "left": float("nan"), "right": 0.35}, [0, 0], 0.05
+        )
         self.assertEqual(state, c.FOLLOW)
         self.assertGreater(v[0], 0.0)
 
@@ -81,7 +83,7 @@ class CeilingWatchTests(unittest.TestCase):
         self.assertIsNone(w.check(None, 8.19))
         self.assertIsNone(w.check(None, 8.19))
         self.assertIsNone(w.check(None, 8.19))
-        results = [w.check(None, 1.20) for _ in range(3)]   # 0.32 + 0.30 + wall height
+        results = [w.check(None, 1.20) for _ in range(3)]  # 0.32 + 0.30 + wall height
         self.assertIn("climbed", results[2])
 
     def test_floor_reappearing_after_an_object_does_not_cut(self):
@@ -89,7 +91,6 @@ class CeilingWatchTests(unittest.TestCase):
         w = ml.CeilingWatch(0.36, margin=ml.CUT_CLIMB + 0.48)
         self.assertTrue(all(w.check(None, 0.62) is None for _ in range(10)))
         self.assertIn("climbed", [w.check(None, 1.3) for _ in range(3)][2])
-
 
 
 class CrashWatchTests(unittest.TestCase):
@@ -115,15 +116,15 @@ class DropSoftenerTests(unittest.TestCase):
     def test_floor_falling_away_is_lowered_slowly(self):
         s = ml.DropSoftener(rate=0.08)
         dt = 1 / 15
-        s.update(0.32, 0.32, dt)                       # over the rocket top
-        first = s.update(0.55, 0.32, dt)               # off the end: floor
-        self.assertEqual(first, 0.0)                   # one reading: no lift yet
+        s.update(0.32, 0.32, dt)  # over the rocket top
+        first = s.update(0.55, 0.32, dt)  # off the end: floor
+        self.assertEqual(first, 0.0)  # one reading: no lift yet
         lifted = s.update(0.55, 0.32, dt)
-        self.assertGreater(lifted, 0.20)               # target follows the jump
+        self.assertGreater(lifted, 0.20)  # target follows the jump
         drop = []
         for _ in range(60):
             drop.append(-s.update(0.32 + s.offset, 0.32, dt))
-        self.assertLessEqual(max(drop), 0.08 * dt + 1e-9)    # gentle way down
+        self.assertLessEqual(max(drop), 0.08 * dt + 1e-9)  # gentle way down
         self.assertLess(s.offset, 0.02)
 
     def test_single_spike_does_not_lift(self):
@@ -135,10 +136,11 @@ class DropSoftenerTests(unittest.TestCase):
     def test_edge_flicker_does_not_bob(self):
         s = ml.DropSoftener()
         for _ in range(2):
-            s.update(0.55, 0.32, 0.05)                 # floor
-        s.update(0.32, 0.32, 0.05)                     # rocket again
-        self.assertLess(s.offset, 0.02)                # raise taken back out
+            s.update(0.55, 0.32, 0.05)  # floor
+        s.update(0.32, 0.32, 0.05)  # rocket again
+        self.assertLess(s.offset, 0.02)  # raise taken back out
         self.assertGreaterEqual(s.offset, 0.0)
+
 
 class ObstacleTests(unittest.TestCase):
     def run_scenario(self, name, **kw):
@@ -157,24 +159,26 @@ class ObstacleTests(unittest.TestCase):
     def test_low_box_is_flown_over_without_climbing(self):
         log = self.run_scenario("obs_low")
         self.assertFalse(log["climbed"])
-        self.assertGreater(log["z"].max(), 0.40)   # height hold rode over it
+        self.assertGreater(log["z"].max(), 0.40)  # height hold rode over it
 
     def test_blocked_corridor_is_climbed(self):
         log = self.run_scenario("obs_span")
         self.assertTrue(log["climbed"])
-        self.assertEqual(log["net_turns"], 4)      # went over, not back
+        self.assertEqual(log["net_turns"], 4)  # went over, not back
 
     def test_too_tall_blocker_turns_back_and_stays_low(self):
         log = self.run_scenario("obs_tall_span")
-        self.assertTrue(log["climbed"])            # tried
-        self.assertLess(log["z"].max(), 0.32 + 0.15 + 0.03)   # within max_climb
+        self.assertTrue(log["climbed"])  # tried
+        self.assertLess(log["z"].max(), 0.32 + 0.15 + 0.03)  # within max_climb
 
     def test_climb_continues_without_side_wall_when_wall_height_known(self):
         """As in flight: blocked just after rounding a corner, before the
         wall beside it is back in view. With --wall-height it must keep
         climbing, not give up and turn back."""
-        for cap, expected in ((0.36, ml.MazeLoopController.CLIMB),
-                              (None, ml.MazeLoopController.DESCEND)):
+        for cap, expected in (
+            (0.36, ml.MazeLoopController.CLIMB),
+            (None, ml.MazeLoopController.DESCEND),
+        ):
             with self.subTest(max_altitude=cap):
                 c = ml.MazeLoopController("right", sim.sim_gains(max_altitude=cap))
                 blocked = {"front": 0.3, "back": 2.0, "left": 0.3, "right": 0.35, "up": 1.3}
@@ -189,7 +193,7 @@ class ObstacleTests(unittest.TestCase):
         c = ml.MazeLoopController("right", sim.sim_gains())
         r = {"front": 0.3, "back": 2.0, "left": 0.35, "right": 0.3}
         c.step(r, [0, 0], 0.05)
-        self.assertEqual(c.state, c.SETTLE)        # turned, did not climb
+        self.assertEqual(c.state, c.SETTLE)  # turned, did not climb
         self.assertEqual(c.vz, 0.0)
 
 
@@ -210,7 +214,7 @@ class LapTests(unittest.TestCase):
         _, world, start, side = sim.scenario_near_end()
         log = sim.simulate(world, start, side, odom_scale=0.05)
         self.assertEqual(log["landmark"][0], "front")
-        self.assertLess(log["final_error"], 0.1)   # despite 5% odometry error
+        self.assertLess(log["final_error"], 0.1)  # despite 5% odometry error
 
     def test_grazing_side_wall_is_not_a_landmark(self):
         _, world, start, side = sim.scenario_ring_outer()
@@ -238,7 +242,7 @@ class LapTests(unittest.TestCase):
 
                 def confused(self, *a, **k):
                     calls["n"] += 1
-                    if calls["n"] in (30, 60):   # reverse ~2 s in, recover ~2 s later
+                    if calls["n"] in (30, 60):  # reverse ~2 s in, recover ~2 s later
                         self._turn(True, np.asarray(a[1], dtype=float))
                         self._turn(True, np.asarray(a[1], dtype=float))
                     return original(self, *a, **k)
@@ -274,11 +278,11 @@ class LapTests(unittest.TestCase):
                 c = ml.MazeLoopController("right", sim.sim_gains(range_median=3))
                 c.step({"front": 2.0, "back": 2.0, "left": 2.0, "right": 0.3}, [0, 0], 0.05)
                 c._closed_at, c.path_length = 1.0, 6.0
-                c.travel = (c._start_travel + 2) % 4          # heading back
+                c.travel = (c._start_travel + 2) % 4  # heading back
                 c.landmark = landmark
                 r = {"front": 1.0, "back": 1.0, "left": 0.3, "right": 1.0}
                 self.assertFalse(c._back_at_start(r, np.array([0.04, -0.03]), 0.0))
-                r["back"] = 0.30                               # wall ahead, inside turn distance
+                r["back"] = 0.30  # wall ahead, inside turn distance
                 self.assertTrue(c._back_at_start(r, np.array([0.04, -0.03]), 0.0))
                 self.assertFalse(c._back_at_start(r, np.array([0.70, -0.03]), 0.0))  # too early
 
@@ -311,10 +315,18 @@ class LapTests(unittest.TestCase):
         for k in range(10):
             name = list(sim.SCENARIOS)[k % len(sim.SCENARIOS)]
             _, world, start, side = sim.SCENARIOS[name]()
-            log = sim.simulate(world, start, side, sim.sim_gains(range_median=3),
-                              range_noise=0.03, sensor_delay=0.15,
-                              odom_scale=rng.uniform(-0.05, 0.05), odom_walk=0.02,
-                              yaw=math.radians(rng.uniform(-4, 4)), seed=k)
+            log = sim.simulate(
+                world,
+                start,
+                side,
+                sim.sim_gains(range_median=3),
+                range_noise=0.03,
+                sensor_delay=0.15,
+                odom_scale=rng.uniform(-0.05, 0.05),
+                odom_walk=0.02,
+                yaw=math.radians(rng.uniform(-4, 4)),
+                seed=k,
+            )
             self.assertFalse(log["collided"], name)
 
 
