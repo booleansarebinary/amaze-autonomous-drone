@@ -14,6 +14,7 @@ leaves everything else running.)
 import argparse
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -83,6 +84,9 @@ def main() -> None:
     if found:
         raise SystemExit("Not started:\n  " + "\n  ".join(found))
 
+    # Handle Ctrl+C even if this script was started with it ignored (as background
+    # jobs are); the services then start with Ctrl+C working too.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     running = []
     for name, command, folder, _ in services(fake):

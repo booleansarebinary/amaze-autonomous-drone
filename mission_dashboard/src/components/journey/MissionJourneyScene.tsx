@@ -1,4 +1,4 @@
-import { Html, Line, Sparkles, useGLTF, useProgress } from "@react-three/drei"
+import { Html, Sparkles, useGLTF, useProgress } from "@react-three/drei"
 import { Canvas, useFrame, useLoader, useThree } from "@react-three/fiber"
 import {
   Suspense,
@@ -6,14 +6,12 @@ import {
   useMemo,
   useRef,
   type MutableRefObject,
-  type RefObject,
 } from "react"
 import * as THREE from "three"
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js"
 import {
   journeyMissions,
   LAUNCH_PROGRESS,
-  type JourneyMissionId,
   type JourneyWaypointState,
 } from "../../data/journeyMissions"
 import SpaceScenery from "./SpaceScenery"
@@ -29,16 +27,17 @@ type FlightState = {
 
 type SceneProps = {
   arrived: boolean
+  initialSelectedIndex: number
   selectedIndex: number
   reducedMotion: boolean
   cameraOrbit: MutableRefObject<{ azimuth: number; elevation: number }>
   zoom: number
-  waypointLabels: RefObject<HTMLDivElement | null>
+  onSelect: (index: number) => void
   onArrival: () => void
 }
 
 // How far apart the waypoints are. Every route point (and so every waypoint,
-// Adrian, the planet, the comet trench...) is multiplied by this.
+// the star, the planet, the comet trench...) is multiplied by this.
 const ROUTE_SCALE = 2.5
 // Ship speed in the world, relative to the original route. Travel time grows
 // by ROUTE_SCALE / TRAVEL_SPEED (about 1.9x). Raise it for quicker trips.
@@ -76,34 +75,22 @@ const routePoint = (progress: number, target?: THREE.Vector3) =>
 const routeTangent = (progress: number, target?: THREE.Vector3) =>
   routeCurve.getTangentAt(THREE.MathUtils.clamp(progress, 0, 1), target)
 
-// Each mission's place in journeyMissions, and so on the route.
-const missionIndex = (id: JourneyMissionId) =>
-  journeyMissions.findIndex((mission) => mission.id === id)
-const ASTROPHAGE_INDEX = missionIndex("astrophage")
-const MEET_INDEX = missionIndex("meet-ryland")
-const ADRIAN_INDEX = missionIndex("adrian")
-const ZIGZAG_INDEX = missionIndex("zigzag")
-const ERID_INDEX = missionIndex("erid")
-
-const ASTROPHAGE_PROGRESS = journeyMissions[ASTROPHAGE_INDEX].progress
-const RENDEZVOUS_PROGRESS = journeyMissions[MEET_INDEX].progress
-const ADRIAN_PROGRESS = journeyMissions[ADRIAN_INDEX].progress
-const TRENCH_PROGRESS = journeyMissions[ZIGZAG_INDEX].progress
-const PLANET_PROGRESS = journeyMissions[ERID_INDEX].progress
+const TAU_PROGRESS = journeyMissions[2].progress
+const RENDEZVOUS_PROGRESS = journeyMissions[1].progress
+const TRENCH_PROGRESS = journeyMissions[3].progress
+const PLANET_PROGRESS = journeyMissions[4].progress
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 
-// ---- Body sizes: Adrian must be larger than the planet (Erid) ----
-// Adrian. Core sphere, glow shells and ring all scale with ADRIAN_RADIUS.
-const ADRIAN_RADIUS = 4.2 // was 1.85
-const ADRIAN_SCALE = ADRIAN_RADIUS / 1.85
-// The route climbs steeply at Adrian, so it sits beside the route, not under it.
-const ADRIAN_GAP = 1.0 // [world units] from the route to its surface
-// The Hail Mary stays outside a sphere of radius RADIUS * SQUASH around it,
-// which is larger than the ring (4.2 * ADRIAN_SCALE), so it never touches it.
-const ADRIAN_ORBIT_RADIUS = 5 * ADRIAN_SCALE
-const ADRIAN_ORBIT_SQUASH = 0.9
-const ADRIAN_ORBIT_LIFT = 1.5
-const ADRIAN_CAMERA_SCALE = ADRIAN_SCALE * 1.2
+// ---- Body sizes: the star (Tau Ceti) must be larger than the planet ----
+// Tau Ceti. Core sphere, glow shells and ring all scale with TAU_RADIUS.
+const TAU_RADIUS = 4.2 // was 1.85
+const TAU_SCALE = TAU_RADIUS / 1.85
+const TAU_OFFSET_Y = -(TAU_RADIUS + 0.85) // route passes just above the surface
+// Rocky stays outside a sphere of radius RADIUS * SQUASH around the star,
+// which is larger than the ring (4.2 * TAU_SCALE), so it never touches it.
+const TAU_ORBIT_RADIUS = 5 * TAU_SCALE
+const TAU_ORBIT_SQUASH = 0.9
+const TAU_ORBIT_LIFT = 1.5
 
 // Planet. Mesh radius, atmosphere and wireframe shell scale with PLANET_RADIUS.
 const PLANET_RADIUS = 2.4 // was 6.1
@@ -115,11 +102,8 @@ const PLANET_ORBIT_RADIUS = PLANET_RADIUS * 1.75
 const PLANET_ORBIT_SQUASH = 0.92
 const PLANET_CAMERA_SCALE = PLANET_ORBIT_RADIUS / 7.1
 
-const ADRIAN_CENTER = routePoint(ADRIAN_PROGRESS).addScaledVector(
-  new THREE.Vector3()
-    .crossVectors(routeTangent(ADRIAN_PROGRESS), WORLD_UP)
-    .normalize(),
-  ADRIAN_RADIUS + ADRIAN_GAP,
+const TAU_CENTER = routePoint(TAU_PROGRESS).add(
+  new THREE.Vector3(0, TAU_OFFSET_Y, 0),
 )
 const PLANET_CENTER = routePoint(PLANET_PROGRESS).add(
   new THREE.Vector3(0, PLANET_OFFSET_Y, 0),
@@ -141,18 +125,18 @@ const ROUTE_SPHERE = new THREE.Sphere()
 new THREE.Box3()
   .setFromPoints([
     ...Array.from({ length: 181 }, (_, index) => routePoint(index / 180)),
-    ADRIAN_CENTER.clone().addScalar(ADRIAN_ORBIT_RADIUS * 0.8),
-    ADRIAN_CENTER.clone().addScalar(-ADRIAN_ORBIT_RADIUS * 0.8),
+    TAU_CENTER.clone().addScalar(TAU_ORBIT_RADIUS * 0.8),
+    TAU_CENTER.clone().addScalar(-TAU_ORBIT_RADIUS * 0.8),
     PLANET_CENTER.clone().addScalar(PLANET_ORBIT_RADIUS),
     PLANET_CENTER.clone().addScalar(-PLANET_ORBIT_RADIUS),
   ])
   .getBoundingSphere(ROUTE_SPHERE)
 
 // Points the background scenery must stay away from: the route plus the
-// Adrian and the planet.
+// star and planet.
 const SCENERY_ANCHORS = [
   ...Array.from({ length: 241 }, (_, index) => routePoint(index / 240)),
-  ADRIAN_CENTER,
+  TAU_CENTER,
   PLANET_CENTER,
 ]
 
@@ -171,12 +155,10 @@ function orbitPosition(
 }
 
 const sceneColors = {
-  background: "#02050A",
-  fog: "#07131B",
-  route: "#42D9FF",
-  routeDim: "#E96A5B",
-  planet: "#1D8D91",
-  atmosphere: "#63E6D1",
+  background: "#17112E",
+  fog: "#1E1442",
+  planet: "#5D3BC3",
+  atmosphere: "#B8A7E8",
 }
 
 function SceneLoader() {
@@ -226,7 +208,7 @@ function Starfield() {
   return (
     <points geometry={geometry} position={ROUTE_SPHERE.center} ref={points}>
       <pointsMaterial
-        color="#D9F7FF"
+        color="#F1F0F5"
         depthWrite={false}
         opacity={0.78}
         size={0.11 * ROUTE_SCALE}
@@ -289,21 +271,21 @@ function RockyPlanet() {
   )
 }
 
-function Adrian() {
+function TauCeti() {
   const star = useRef<THREE.Group>(null)
   useFrame((_, delta) => {
     if (star.current) star.current.rotation.z += delta * 0.04
   })
   return (
-    <group position={ADRIAN_CENTER}>
-      <group ref={star}>
+    <group position={routePoint(TAU_PROGRESS)}>
+      <group position={[0, TAU_OFFSET_Y, 0]} ref={star}>
         <mesh>
-          <sphereGeometry args={[ADRIAN_RADIUS, 48, 48]} />
+          <sphereGeometry args={[TAU_RADIUS, 48, 48]} />
           <meshBasicMaterial color="#FFF2B2" />
         </mesh>
         {[2.5, 3, 3.7].map((radius, index) => (
           <mesh key={radius} rotation={[index * 0.7, 0.2, index]}>
-            <sphereGeometry args={[radius * 0.88 * ADRIAN_SCALE, 32, 32]} />
+            <sphereGeometry args={[radius * 0.88 * TAU_SCALE, 32, 32]} />
             <meshBasicMaterial
               blending={THREE.AdditiveBlending}
               color={index === 2 ? "#E96A5B" : "#F4C95D"}
@@ -315,7 +297,7 @@ function Adrian() {
         ))}
         <mesh rotation={[1.12, 0.2, 0.3]}>
           <torusGeometry
-            args={[4.2 * ADRIAN_SCALE, 0.025 * ADRIAN_SCALE, 8, 128]}
+            args={[4.2 * TAU_SCALE, 0.025 * TAU_SCALE, 8, 128]}
           />
           <meshBasicMaterial
             blending={THREE.AdditiveBlending}
@@ -326,8 +308,8 @@ function Adrian() {
         </mesh>
         <pointLight
           color="#FFF0A4"
-          intensity={160 * ADRIAN_SCALE ** 2}
-          distance={24 * ADRIAN_SCALE}
+          intensity={160 * TAU_SCALE ** 2}
+          distance={24 * TAU_SCALE}
         />
       </group>
     </group>
@@ -336,7 +318,7 @@ function Adrian() {
 
 function AstrophageField({ active }: { active: boolean }) {
   const points = useRef<THREE.Points>(null)
-  const center = routePoint(ASTROPHAGE_PROGRESS)
+  const center = routePoint(journeyMissions[0].progress)
   const geometry = useMemo(() => {
     const count = 600
     const positions = new Float32Array(count * 3)
@@ -451,7 +433,7 @@ function CometTrench({
             />
             <meshBasicMaterial
               blending={THREE.AdditiveBlending}
-              color={index % 3 ? "#42D9FF" : "#F4C95D"}
+              color={index % 3 ? "#B8A7E8" : "#F4C95D"}
               opacity={active ? 0.42 : 0.13}
               side={THREE.DoubleSide}
               transparent
@@ -608,8 +590,6 @@ function JourneyShips({
   const hail = useRef<THREE.Group>(null)
   const rockyOrbitBlend = useRef(0)
   const hailOrbitBlend = useRef(0)
-  // Which body the Hail Mary orbits; kept while it eases out of the orbit.
-  const hailOrbitsAdrian = useRef(false)
   const tangent = useMemo(() => new THREE.Vector3(), [])
   const position = useMemo(() => new THREE.Vector3(), [])
   const side = useMemo(() => new THREE.Vector3(), [])
@@ -666,7 +646,7 @@ function JourneyShips({
     }
 
     const synchronized =
-      selectedIndex === MEET_INDEX && arrived && !flight.current.traveling
+      selectedIndex === 1 && arrived && !flight.current.traveling
     if (synchronized) {
       const drift = reducedMotion
         ? Math.sin(state.clock.elapsedTime * 0.35) * 0.025
@@ -675,13 +655,11 @@ function JourneyShips({
       hailPosition.y += drift
     }
 
-    // Before launch Rocky orbits Erid; the Hail Mary orbits Adrian and Erid.
-    const rockyHoldingOrbit = !flight.current.traveling && selectedIndex < 0
-    const hailHoldingOrbit =
+    const rockyHoldingOrbit =
       !flight.current.traveling &&
-      arrived &&
-      (selectedIndex === ADRIAN_INDEX || selectedIndex === ERID_INDEX)
-    if (hailHoldingOrbit) hailOrbitsAdrian.current = selectedIndex === ADRIAN_INDEX
+      (selectedIndex < 0 || (selectedIndex === 0 && arrived))
+    const hailHoldingOrbit =
+      !flight.current.traveling && selectedIndex === 4 && arrived
     rockyOrbitBlend.current = THREE.MathUtils.damp(
       rockyOrbitBlend.current,
       rockyHoldingOrbit ? 1 : 0,
@@ -695,38 +673,51 @@ function JourneyShips({
       delta,
     )
 
+    const rockyOrbitCenter =
+      selectedIndex < 0 || progress < 0.1 ? PLANET_CENTER : TAU_CENTER
+    const rockyOnPlanet = rockyOrbitCenter === PLANET_CENTER
+    const rockyRadius = rockyOnPlanet ? PLANET_ORBIT_RADIUS : TAU_ORBIT_RADIUS
+    const rockySquash = rockyOnPlanet ? PLANET_ORBIT_SQUASH : TAU_ORBIT_SQUASH
     const rockyAngle =
       state.clock.elapsedTime * (reducedMotion ? 0.035 : 0.16) + 0.45
     orbitPosition(
-      PLANET_CENTER,
+      rockyOrbitCenter,
       rockyAngle,
+      rockyRadius,
+      orbitTarget,
+      rockySquash,
+    )
+    orbitPosition(
+      rockyOrbitCenter,
+      rockyAngle + 0.015,
+      rockyRadius,
+      orbitNext,
+      rockySquash,
+    )
+    // Raise Rocky's orbit around Tau Ceti (planet orbit is unchanged).
+    // Tune TAU_ORBIT_LIFT to taste.
+    const rockyLift = rockyOnPlanet ? 0 : TAU_ORBIT_LIFT
+    orbitTarget.y += rockyLift
+    orbitNext.y += rockyLift
+    rockyDirection.copy(orbitNext).sub(orbitTarget).normalize()
+    rockyPosition.lerp(orbitTarget, rockyOrbitBlend.current)
+
+    const hailAngle =
+      state.clock.elapsedTime * (reducedMotion ? 0.028 : 0.12) + 1.1
+    orbitPosition(
+      PLANET_CENTER,
+      hailAngle,
       PLANET_ORBIT_RADIUS,
       orbitTarget,
       PLANET_ORBIT_SQUASH,
     )
     orbitPosition(
       PLANET_CENTER,
-      rockyAngle + 0.015,
+      hailAngle + 0.015,
       PLANET_ORBIT_RADIUS,
       orbitNext,
       PLANET_ORBIT_SQUASH,
     )
-    rockyDirection.copy(orbitNext).sub(orbitTarget).normalize()
-    rockyPosition.lerp(orbitTarget, rockyOrbitBlend.current)
-
-    const hailAngle =
-      state.clock.elapsedTime * (reducedMotion ? 0.028 : 0.12) + 1.1
-    const atAdrian = hailOrbitsAdrian.current
-    const hailCenter = atAdrian ? ADRIAN_CENTER : PLANET_CENTER
-    const hailRadius = atAdrian ? ADRIAN_ORBIT_RADIUS : PLANET_ORBIT_RADIUS
-    const hailSquash = atAdrian ? ADRIAN_ORBIT_SQUASH : PLANET_ORBIT_SQUASH
-    orbitPosition(hailCenter, hailAngle, hailRadius, orbitTarget, hailSquash)
-    orbitPosition(hailCenter, hailAngle + 0.015, hailRadius, orbitNext, hailSquash)
-    // Lift the orbit around Adrian clear of its ring. Tune ADRIAN_ORBIT_LIFT to taste.
-    if (atAdrian) {
-      orbitTarget.y += ADRIAN_ORBIT_LIFT
-      orbitNext.y += ADRIAN_ORBIT_LIFT
-    }
     hailDirection.copy(orbitNext).sub(orbitTarget).normalize()
     hailPosition.lerp(orbitTarget, hailOrbitBlend.current)
 
@@ -739,7 +730,7 @@ function JourneyShips({
 
     let dodgeBank = 0
     if (
-      selectedIndex === ZIGZAG_INDEX &&
+      selectedIndex === 3 &&
       (arrived || progress > RENDEZVOUS_PROGRESS + 0.22)
     ) {
       const phase = state.clock.elapsedTime * (reducedMotion ? 0.25 : 0.6)
@@ -784,7 +775,7 @@ function JourneyShips({
       hailQuaternion.multiply(bankQuaternion.setFromEuler(bankEuler))
       hail.current.quaternion.slerp(hailQuaternion, 1 - Math.exp(-delta * 5))
       hail.current.scale.setScalar(1)
-      hail.current.visible = progress > 0.275 || selectedIndex >= MEET_INDEX
+      hail.current.visible = progress > 0.275 || selectedIndex >= 1
     }
   })
 
@@ -800,77 +791,23 @@ function JourneyShips({
         <Suspense fallback={<ShipFallback />}>
           <HailMaryModel />
         </Suspense>
-        <pointLight color="#42D9FF" intensity={10} position={[-2, 0, 0]} />
+        <pointLight color="#B8A7E8" intensity={10} position={[-2, 0, 0]} />
       </group>
     </>
   )
 }
 
-function PositionWaypointLabels({ waypointLabels }: Pick<SceneProps, "waypointLabels">) {
-  const positions = useMemo(() => journeyMissions.map(({ progress }) => routePoint(progress)), [])
-  const projected = useMemo(() => new THREE.Vector3(), [])
-
-  useFrame(({ camera }) => {
-    const overlay = waypointLabels.current
-    if (!overlay) return
-    const width = overlay.clientWidth
-    const height = overlay.clientHeight
-    camera.updateMatrixWorld()
-    positions.forEach((position, index) => {
-      const label = overlay.children[index] as HTMLButtonElement
-      projected.copy(position).project(camera)
-      const x = ((projected.x + 1) * width) / 2
-      const markerY = ((1 - projected.y) * height) / 2
-      // Put labels below their markers when the header leaves no room above.
-      const y = markerY >= 148 ? markerY - 34 : Math.max(114, markerY + 34)
-      const fits =
-        Math.abs(projected.z) <= 1 &&
-        x >= 105 && x <= width - 105 &&
-        markerY >= 0 && y <= height - 110
-      const visibility = fits ? "visible" : "hidden"
-      if (label.style.visibility !== visibility) label.style.visibility = visibility
-      if (fits) {
-        label.style.setProperty("--waypoint-x", `${Math.round(x)}px`)
-        label.style.setProperty("--waypoint-y", `${Math.round(y)}px`)
-      }
-    })
-  })
-  return null
-}
-
-function JourneyRoute({ selectedIndex }: { selectedIndex: number }) {
-  const points = useMemo(
-    () => Array.from({ length: 721 }, (_, index) => routePoint(index / 720)),
-    [],
-  )
-  const activeEnd =
-    selectedIndex < 0
-      ? LAUNCH_PROGRESS
-      : journeyMissions[selectedIndex].progress
-  const activePoints = useMemo(
-    () =>
-      Array.from({ length: 360 }, (_, index) =>
-        routePoint((index / 359) * activeEnd),
-      ),
-    [activeEnd],
-  )
-
+function JourneyRoute({
+  arrived,
+  selectedIndex,
+  onSelect,
+}: {
+  arrived: boolean
+  selectedIndex: number
+  onSelect: (index: number) => void
+}) {
   return (
     <>
-      <Line
-        color={sceneColors.routeDim}
-        lineWidth={1.1}
-        opacity={0.32}
-        points={points}
-        transparent
-      />
-      <Line
-        color={sceneColors.route}
-        lineWidth={2.2}
-        opacity={0.88}
-        points={activePoints}
-        transparent
-      />
       {journeyMissions.map((mission, index) => {
         const state: JourneyWaypointState =
           selectedIndex === index
@@ -879,6 +816,8 @@ function JourneyRoute({ selectedIndex }: { selectedIndex: number }) {
               ? "completed"
               : "upcoming"
         const position = routePoint(mission.progress)
+        const revealed =
+          index < selectedIndex || (index === selectedIndex && arrived)
         return (
           <group key={mission.id} position={position}>
             <mesh>
@@ -891,7 +830,7 @@ function JourneyRoute({ selectedIndex }: { selectedIndex: number }) {
                     ? "#9BD6C0"
                     : state === "current"
                       ? "#F4C95D"
-                      : "#42D9FF"
+                      : "#7F8FD4"
                 }
               />
             </mesh>
@@ -903,7 +842,7 @@ function JourneyRoute({ selectedIndex }: { selectedIndex: number }) {
                     ? "#9BD6C0"
                     : state === "current"
                       ? "#F4C95D"
-                      : "#42D9FF"
+                      : "#7F8FD4"
                 }
                 opacity={state === "upcoming" ? 0.3 : 0.72}
                 side={THREE.DoubleSide}
@@ -916,11 +855,34 @@ function JourneyRoute({ selectedIndex }: { selectedIndex: number }) {
                   ? "#9BD6C0"
                   : state === "current"
                     ? "#F4C95D"
-                    : "#42D9FF"
+                    : "#7F8FD4"
               }
               distance={5}
               intensity={state === "current" ? 14 : 4}
             />
+            <Html
+              center
+              className="journey-node-html"
+              distanceFactor={10}
+              position={[0, 0.85, 0]}
+              sprite
+              transform
+            >
+              <button
+                aria-label={
+                  revealed
+                    ? `Select mission ${mission.order}: ${mission.title}. ${state}`
+                    : `Select waypoint ${mission.order}. ${state}`
+                }
+                className={`journey-node-label ${state}`}
+                onClick={() => onSelect(index)}
+                type="button"
+              >
+                <span>WAYPOINT {mission.code}</span>
+                <b>{revealed ? mission.title : "Identity classified"}</b>
+                <i>{state}</i>
+              </button>
+            </Html>
           </group>
         )
       })}
@@ -944,44 +906,19 @@ function CameraRig({
   const { camera } = useThree()
   const targetPosition = useMemo(() => new THREE.Vector3(), [])
   const shipPosition = useMemo(() => new THREE.Vector3(), [])
-  const localFocus = useMemo(() => new THREE.Vector3(), [])
   const targetFocus = useMemo(() => new THREE.Vector3(), [])
   const look = useMemo(() => ROUTE_SPHERE.center.clone(), [])
 
   useFrame((state, delta) => {
     const progress = flight.current.progress
     routePoint(progress, shipPosition)
-    const preset =
-      selectedIndex >= 0 ? journeyMissions[selectedIndex].camera : "planetOrbit"
-    if (selectedIndex < 0 || selectedIndex === ERID_INDEX) {
-      localFocus.copy(PLANET_CENTER)
-    } else if (selectedIndex === ADRIAN_INDEX) {
-      localFocus.copy(ADRIAN_CENTER)
-    } else if (selectedIndex === MEET_INDEX) {
-      localFocus.copy(RENDEZVOUS_POINT)
-    } else {
-      localFocus.copy(shipPosition)
-    }
 
     const overviewBlend = THREE.MathUtils.smoothstep(zoom, 2.2, 6)
-    targetFocus.copy(localFocus).lerp(ROUTE_SPHERE.center, overviewBlend)
-    const baseDistance =
-      preset === "close"
-        ? 6.2
-        : preset === "chase"
-          ? 8.2
-          : preset === "orbit"
-            ? 10.5
-            : preset === "planetOrbit"
-              ? 17.5
-              : 9.6
-    // Frame Adrian and the planet at their sizes.
-    const focusScale =
-      selectedIndex === ADRIAN_INDEX
-        ? ADRIAN_CAMERA_SCALE
-        : selectedIndex < 0 || selectedIndex === ERID_INDEX
-          ? PLANET_CAMERA_SCALE
-          : 1
+    targetFocus
+      .copy(selectedIndex < 0 ? PLANET_CENTER : shipPosition)
+      .lerp(ROUTE_SPHERE.center, overviewBlend)
+    const baseDistance = selectedIndex < 0 ? 17.5 : 9.6
+    const focusScale = selectedIndex < 0 ? PLANET_CAMERA_SCALE : 1
     const localDistance = baseDistance * focusScale * Math.min(zoom, 2.2)
     const overviewDistance =
       (ROUTE_SPHERE.radius / Math.tan(THREE.MathUtils.degToRad(21))) * 1.3
@@ -990,17 +927,7 @@ function CameraRig({
       overviewDistance,
       overviewBlend,
     )
-    const presetAzimuth =
-      preset === "flyby"
-        ? 1.12
-        : preset === "orbit"
-          ? 0.7
-          : preset === "planetOrbit"
-            ? 0.55
-            : preset === "chase"
-              ? 0.25
-              : 0.82
-    const azimuth = presetAzimuth + cameraOrbit.current.azimuth
+    const azimuth = 0.62 + cameraOrbit.current.azimuth
     const elevation = THREE.MathUtils.clamp(
       0.28 + cameraOrbit.current.elevation,
       -Math.PI * 0.46,
@@ -1013,7 +940,7 @@ function CameraRig({
       targetFocus.z + Math.cos(azimuth) * horizontalDistance,
     )
 
-    if (!reducedMotion && selectedIndex === ZIGZAG_INDEX) {
+    if (!reducedMotion && selectedIndex === 3) {
       const nearMiss = Math.pow(
         Math.max(0, Math.sin(state.clock.elapsedTime * 3.9)),
         12,
@@ -1035,7 +962,7 @@ function CameraRig({
     camera.lookAt(look)
     if (camera instanceof THREE.PerspectiveCamera) {
       const targetFov =
-        !reducedMotion && selectedIndex === ZIGZAG_INDEX && overviewBlend < 0.2 ? 47 : 42
+        !reducedMotion && selectedIndex === 3 && overviewBlend < 0.2 ? 47 : 42
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 3, delta)
       camera.updateProjectionMatrix()
     }
@@ -1096,9 +1023,13 @@ function FlightController({
 
 function SceneContent(props: SceneProps) {
   const { scene } = useThree()
+  const initialProgress =
+    props.initialSelectedIndex < 0
+      ? LAUNCH_PROGRESS
+      : journeyMissions[props.initialSelectedIndex].progress
   const flight = useRef<FlightState>({
-    progress: LAUNCH_PROGRESS,
-    target: LAUNCH_PROGRESS,
+    progress: initialProgress,
+    target: initialProgress,
     speed: 0,
     direction: 1,
     traveling: false,
@@ -1130,13 +1061,17 @@ function SceneContent(props: SceneProps) {
         reducedMotion={props.reducedMotion}
       />
       <RockyPlanet />
-      <Adrian />
-      <AstrophageField active={props.selectedIndex === ASTROPHAGE_INDEX} />
+      <TauCeti />
+      <AstrophageField active={props.selectedIndex === 0} />
       <CometTrench
-        active={props.selectedIndex === ZIGZAG_INDEX}
+        active={props.selectedIndex === 3}
         reducedMotion={props.reducedMotion}
       />
-      <JourneyRoute selectedIndex={props.selectedIndex} />
+      <JourneyRoute
+        arrived={props.arrived}
+        onSelect={props.onSelect}
+        selectedIndex={props.selectedIndex}
+      />
       <JourneyShips
         arrived={props.arrived}
         flight={flight}
@@ -1156,7 +1091,6 @@ function SceneContent(props: SceneProps) {
         selectedIndex={props.selectedIndex}
         zoom={props.zoom}
       />
-      <PositionWaypointLabels waypointLabels={props.waypointLabels} />
     </>
   )
 }

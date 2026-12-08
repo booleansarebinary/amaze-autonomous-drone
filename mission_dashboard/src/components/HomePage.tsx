@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { journeyMissions } from "../data/journeyMissions"
+import { journeyMissions, journeyStories } from "../data/journeyMissions"
 import DockingGuessForm from "./DockingGuessForm"
 import Icon from "./Icons"
 import MissionJourneyScene from "./journey/MissionJourneyScene"
@@ -9,25 +9,33 @@ const MAX_ZOOM = 6
 const ZOOM_STEP = 0.35
 const clampZoom = (value: number) =>
   Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value))
+const completionLetters = ["A", "M", "A", "Z", "E"] as const
 
 export default function HomePage({
-  startIndex,
+  initialSelectedIndex = -1,
+  advance = false,
   onStart,
 }: {
-  startIndex: number
+  initialSelectedIndex?: number
+  /** Open the story card for the next mission straight away (Next mission on the flight screen). */
+  advance?: boolean
   onStart: (missionIndex: number) => void
 }) {
-  const [selectedIndex, setSelectedIndex] = useState(startIndex)
-  const [arrived, setArrived] = useState(false)
+  const [selectedIndex, setSelectedIndex] = useState(initialSelectedIndex)
+  const [arrived, setArrived] = useState(initialSelectedIndex >= 0)
   const [intro, setIntro] = useState(true)
   const [acknowledged, setAcknowledged] = useState(false)
   const [hintVisible, setHintVisible] = useState(true)
   const [reducedMotion, setReducedMotion] = useState(false)
   const [zoom, setZoom] = useState(1)
+  const [storyIndex, setStoryIndex] = useState<number | null>(
+    advance ? Math.min(initialSelectedIndex + 1, journeyMissions.length) : null,
+  )
+  const [completionLetter, setCompletionLetter] = useState<string | null>(null)
   const cameraOrbit = useRef({ azimuth: 0, elevation: 0 })
-  const waypointLabels = useRef<HTMLDivElement>(null)
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const pinchDistance = useRef(0)
+  const letterTimer = useRef<number | null>(null)
   const selected = selectedIndex >= 0 ? journeyMissions[selectedIndex] : null
 
   useEffect(() => {
@@ -42,16 +50,18 @@ export default function HomePage({
     return () => {
       query.removeEventListener("change", update)
       window.clearTimeout(introTimer)
+      if (letterTimer.current) window.clearTimeout(letterTimer.current)
     }
   }, [])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (storyIndex !== null) return
       if (event.target instanceof HTMLElement && event.target.closest("button, input"))
         return
       if (event.key === "ArrowRight") {
         event.preventDefault()
-        select(Math.min(journeyMissions.length - 1, selectedIndex + 1))
+        requestSelect(Math.min(journeyMissions.length - 1, selectedIndex + 1))
       } else if (event.key === "ArrowLeft") {
         event.preventDefault()
         select(Math.max(-1, selectedIndex - 1))
@@ -67,6 +77,34 @@ export default function HomePage({
     setArrived(false)
     setAcknowledged(false)
     setHintVisible(false)
+  }
+
+  function requestSelect(index: number) {
+    if (index > selectedIndex) {
+      setStoryIndex(index)
+      return
+    }
+    select(index)
+  }
+
+  function continueStory() {
+    if (storyIndex === null) return
+    const destination = storyIndex
+    setStoryIndex(null)
+    if (destination < journeyMissions.length) select(destination)
+  }
+
+  function arrive() {
+    setArrived(true)
+    if (selectedIndex < 0) return
+    setCompletionLetter(completionLetters[selectedIndex])
+    if (letterTimer.current) window.clearTimeout(letterTimer.current)
+    letterTimer.current = window.setTimeout(() => {
+      setCompletionLetter(null)
+      if (selectedIndex === journeyMissions.length - 1) {
+        setStoryIndex(journeyMissions.length)
+      }
+    }, reducedMotion ? 900 : 2200)
   }
 
   function startMission() {
@@ -149,38 +187,25 @@ export default function HomePage({
         <MissionJourneyScene
           arrived={arrived}
           cameraOrbit={cameraOrbit}
-          onArrival={() => setArrived(true)}
+          initialSelectedIndex={initialSelectedIndex}
+          onArrival={arrive}
+          onSelect={requestSelect}
           reducedMotion={reducedMotion}
           selectedIndex={selectedIndex}
-          waypointLabels={waypointLabels}
           zoom={zoom}
         />
-        <div className="journey-waypoint-labels" ref={waypointLabels}>
-          {journeyMissions.map((mission, index) => {
-            const state = index === selectedIndex ? "current" : index < selectedIndex ? "completed" : "upcoming"
-            const revealed = index < selectedIndex || (index === selectedIndex && arrived)
-            return (
-              <button
-                aria-label={revealed
-                  ? `Select mission ${mission.order}: ${mission.title}. ${state}`
-                  : `Select waypoint ${mission.order}. ${state}`}
-                className={`journey-node-label ${state}`}
-                key={mission.id}
-                onClick={() => select(index)}
-                type="button"
-              >
-                <span>WAYPOINT {mission.code}</span>
-                <b>{revealed ? mission.title : "Identity classified"}</b>
-                <i>{state}</i>
-              </button>
-            )
-          })}
-        </div>
       </div>
 
       <header className="journey-header">
-          <span>
+        <div className="journey-brand">
+          <span className="journey-brand-mark">
+            <Icon name="drone" size={21} />
           </span>
+          <span>
+            <strong>FLAMENGO</strong>
+            <small>MISSION SELECTION</small>
+          </span>
+        </div>
         <div className="journey-progress">
           <small>JOURNEY POSITION</small>
           <strong>{selected ? `${selected.code} / 05` : "LAUNCH"}</strong>
@@ -212,7 +237,7 @@ export default function HomePage({
           </div>
           <h1>{selected.title}</h1>
           <p>{selected.description}</p>
-          {selected.id === "erid" && <DockingGuessForm />}
+          {selected.order === 5 && <DockingGuessForm />}
           <button
             className={acknowledged ? "acknowledged" : ""}
             disabled={acknowledged}
@@ -223,6 +248,46 @@ export default function HomePage({
             {acknowledged ? "Mission ready" : "Start Mission"}
           </button>
         </section>
+      )}
+
+      {storyIndex !== null && (
+        <section
+          aria-live="polite"
+          aria-modal="true"
+          className="journey-story-card"
+          role="dialog"
+        >
+          <div className="journey-story-kicker">
+            <span>
+              {storyIndex === journeyMissions.length
+                ? "JOURNEY COMPLETE"
+                : `STORY ${String(storyIndex + 1).padStart(2, "0")}`}
+            </span>
+            <b>Rocky’s log</b>
+          </div>
+          <h2>
+            {storyIndex === journeyMissions.length
+              ? "Home at last"
+              : `Next: ${journeyMissions[storyIndex].title}`}
+          </h2>
+          <p>{journeyStories[storyIndex]}</p>
+          <button onClick={continueStory} type="button">
+            {storyIndex === journeyMissions.length
+              ? "Close transmission"
+              : "Continue mission"}
+            <Icon name="arrowRight" size={17} />
+          </button>
+        </section>
+      )}
+
+      {completionLetter && (
+        <div
+          aria-label={`Mission complete. Letter ${completionLetter}`}
+          className="journey-completion-letter"
+          key={`${selectedIndex}-${completionLetter}`}
+        >
+          {completionLetter}
+        </div>
       )}
 
       <nav aria-label="Mission journey controls" className="journey-controls">
@@ -245,13 +310,18 @@ export default function HomePage({
           <b>05</b>
         </div>
         <button
-          disabled={selectedIndex === journeyMissions.length - 1}
-          onClick={() => select(selectedIndex + 1)}
+          onClick={() =>
+            selectedIndex === journeyMissions.length - 1
+              ? setStoryIndex(journeyMissions.length)
+              : requestSelect(selectedIndex + 1)
+          }
           type="button"
         >
           <span>
             <small>NEXT</small>
-            {journeyMissions[selectedIndex + 1]
+            {selectedIndex === journeyMissions.length - 1
+              ? "Final transmission"
+              : journeyMissions[selectedIndex + 1]
               ? `Waypoint ${journeyMissions[selectedIndex + 1].code}`
               : "Journey complete"}
           </span>

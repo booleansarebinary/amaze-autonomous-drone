@@ -1,27 +1,31 @@
 import { useState, type FormEvent } from "react"
+import { ERID_ZONES, zoneTarget } from "../data/eridZones"
 import { HUB_URL } from "../hub"
 
-// Mission 5 (Erid Docking): each player guesses how far to turn left and how
-// far to fly. Each guess is sent through the telemetry hub to the leaderboard,
-// which scores it, and kept in this browser as this round's list. Start Mission
-// sends the round's guesses to the mission runner, which flies them.
+// Mission 5 (Erid docking): the operator picks the target zone, then each player
+// guesses how far to turn left and how far to fly. Each guess goes through the
+// telemetry hub to the leaderboard with its zone's target, which it is scored
+// against, and is kept in this browser as this round's list. Start Mission sends
+// the round's guesses to the mission runner, which flies them.
 
 export type DockingGuess = {
   name: string
   turnDeg: number // turn to the left, 0 to MAX_TURN_DEG
   distanceIn: number // forward distance after the turn [in]
   submittedAt: number
+  zone: number // 1 to 3, picked by the operator
 }
 
 const MAX_TURN_DEG = 90 // same cap as MAX_TURN in docking.py
 const STORAGE_KEY = "amaze-erid-guesses-v1"
+const ZONE_KEY = "amaze-erid-zone-v1"
 
 /** Send a guess to the leaderboard through the hub; resolves false if the hub is not running. */
 function sendToLeaderboard(guess: DockingGuess): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = new WebSocket(HUB_URL)
     socket.onopen = () => {
-      socket.send(JSON.stringify({ eridGuess: guess }))
+      socket.send(JSON.stringify({ eridGuess: { ...guess, target: zoneTarget(guess.zone) } }))
       socket.close()
       resolve(true)
     }
@@ -47,6 +51,7 @@ function loadGuesses(): DockingGuess[] {
 
 export default function DockingGuessForm() {
   const [guesses, setGuesses] = useState(loadGuesses)
+  const [zone, setZone] = useState(() => Number(localStorage.getItem(ZONE_KEY)) || 0)
   const [name, setName] = useState("")
   const [turn, setTurn] = useState("")
   const [distance, setDistance] = useState("")
@@ -56,6 +61,7 @@ export default function DockingGuessForm() {
     event.preventDefault()
     const turnDeg = Number(turn)
     const distanceIn = Number(distance)
+    if (!zone) return setError("Operator: pick the target zone first.")
     if (!name.trim()) return setError("Enter the player's name.")
     if (turn.trim() === "" || !Number.isFinite(turnDeg) || turnDeg < 0)
       return setError("Turns are to the left only: enter 0 or more degrees.")
@@ -66,6 +72,7 @@ export default function DockingGuessForm() {
       turnDeg: Math.min(turnDeg, MAX_TURN_DEG),
       distanceIn,
       submittedAt: Date.now(),
+      zone,
     }
     const next = [guess, ...guesses]
     setGuesses(next)
@@ -82,7 +89,25 @@ export default function DockingGuessForm() {
 
   return (
     <form className="docking-guess" noValidate onSubmit={submit}>
-      <label>
+      <fieldset className="docking-zones">
+        <legend>Target zone (operator)</legend>
+        {ERID_ZONES.map((_, index) => (
+          <button
+            aria-pressed={zone === index + 1}
+            className={zone === index + 1 ? "active" : ""}
+            key={index}
+            onClick={() => {
+              setZone(index + 1)
+              localStorage.setItem(ZONE_KEY, String(index + 1))
+              setError("")
+            }}
+            type="button"
+          >
+            Zone {index + 1}
+          </button>
+        ))}
+      </fieldset>
+      <label className="docking-player">
         <span>Player</span>
         <input onChange={(e) => setName(e.target.value)} placeholder="Name" value={name} />
       </label>
@@ -117,7 +142,7 @@ export default function DockingGuessForm() {
             <li key={guess.submittedAt}>
               <b>{guess.name}</b>
               <span>
-                {guess.turnDeg}° left · {guess.distanceIn} in
+                {guess.turnDeg}° left · {guess.distanceIn} in · zone {guess.zone}
               </span>
             </li>
           ))}

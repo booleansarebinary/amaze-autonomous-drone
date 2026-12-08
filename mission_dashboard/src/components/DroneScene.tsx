@@ -78,7 +78,7 @@ function DroneModel({ roll, pitch, yaw, speed, paused }: ModelProps) {
     const box = new THREE.Box3().setFromObject(model)
     const size = box.getSize(new THREE.Vector3())
     const center = box.getCenter(new THREE.Vector3())
-    const scale = 4.3 / Math.max(size.x, size.y, size.z)
+    const scale = 6.15 / Math.max(size.x, size.y, size.z)
     model.scale.setScalar(scale)
     model.position.copy(center).multiplyScalar(-scale)
     return { model, scale }

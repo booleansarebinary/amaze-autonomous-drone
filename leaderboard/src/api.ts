@@ -46,7 +46,7 @@ export class LeaderboardApi {
   }
 
   state() { return this.mission.snapshot(); }
-  configure(targetDistance: number, unit = "cm", targetTurn = 0) { this.mission.configure(targetDistance, unit, targetTurn); this.render(); }
+  configure(targetDistance: number, unit = "cm") { this.mission.configure(targetDistance, unit); this.render(); }
   /** `phone` is optional and private (prize contact only): omit to keep what's on file, "" to remove. */
   registerPlayer(name: string, look: Partial<Look> = {}, id?: string, phone?: string) {
     const player = this.mission.register(name, look, id, phone);

@@ -4,33 +4,27 @@ import HomePage from "./components/HomePage"
 import { takeRoundGuesses } from "./components/DockingGuessForm"
 import { journeyMissions } from "./data/journeyMissions"
 import Icon, { type IconName } from "./components/Icons"
-import useHub, { batteryPercent, type Flight, type MissionStatus } from "./hub"
+import useHub, { batteryPercent, type MissionStatus } from "./hub"
+import type { SpeedLevel } from "./types"
 
-// The flight screen: what the drone sends while a mission flies (battery,
-// attitude, height), the mission's status and log from mission_runner.py, and
-// the controls. Everything goes through the telemetry hub.
+// The flight screen: Rocky in 3D with its attitude, battery, velocity and
+// altitude, all from the telemetry hub while a mission flies, and the controls
+// that ask mission_runner.py to start or stop the mission.
 
-const LOW_VOLTS = 3.7 // same warning level as missions/common/preflight.py
+const LOW_BATTERY = 30 // [%]
+const CRITICAL_BATTERY = 15 // [%]
+const ALTITUDE_SCALE_CM = 80 // top of the ruler; the missions fly at 25-40 cm
 
 const pad = (value: number) => String(Math.floor(value)).padStart(2, "0")
-const formatClock = (seconds: number) => `${pad(seconds / 60)}:${pad(seconds % 60)}`
+const formatMinutesSeconds = (seconds: number) => {
+  const s = Math.max(0, seconds)
+  return `${pad(s / 60)}:${pad(s % 60)}`
+}
 const signed = (value: number) => `${value >= 0 ? "+" : ""}${value.toFixed(1)}°`
 
-const stateLabels: Record<MissionStatus["state"], string> = {
-  idle: "READY",
-  running: "IN FLIGHT",
-  stopping: "LANDING",
-  done: "COMPLETE",
-  stopped: "STOPPED",
-  failed: "FAILED",
-}
-const stateTones: Record<MissionStatus["state"], "accent" | "success" | "warning" | "critical"> = {
-  idle: "accent",
-  running: "success",
-  stopping: "warning",
-  done: "success",
-  stopped: "warning",
-  failed: "critical",
+// The missions fly at about 0.3 m/s.
+function speedLevel(velocity: number): SpeedLevel {
+  return velocity < 0.15 ? "low" : velocity < 0.35 ? "medium" : "high"
 }
 
 function GlassCard({
@@ -60,115 +54,63 @@ function GlassCard({
 function StatusChip({
   children,
   tone = "neutral",
-  dot,
 }: {
   children: ReactNode
   tone?: "neutral" | "success" | "warning" | "critical" | "accent"
-  dot?: boolean
 }) {
-  return (
-    <span className={`status-chip ${tone}`}>
-      {dot && <span className="status-dot" />}
-      {children}
-    </span>
-  )
+  return <span className={`status-chip ${tone}`}>{children}</span>
 }
 
-function TopBar({
-  title,
-  code,
-  live,
-  runnerReady,
-  onHome,
-}: {
-  title: string
-  code: string
-  live: boolean
-  runnerReady: boolean
-  onHome: () => void
-}) {
-  const [clock, setClock] = useState("")
-  useEffect(() => {
-    const format = new Intl.DateTimeFormat("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    })
-    const update = () => setClock(format.format(new Date()))
-    update()
-    const timer = window.setInterval(update, 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  return (
-    <header className="topbar glass-card">
-      <div className="identity">
-        <button
-          aria-label="Back to mission select"
-          className="drone-mark border-0"
-          onClick={onHome}
-          title="Mission select"
-          type="button"
-        >
-          <Icon name="drone" size={20} />
-        </button>
-        <div>
-          <strong>{title}</strong>
-          <span>{code}</span>
-        </div>
-      </div>
-      <div className="top-statuses">
-        <StatusChip dot tone={live ? "success" : "critical"}>
-          {live ? "Telemetry live" : "No telemetry"}
-        </StatusChip>
-        <StatusChip dot tone={runnerReady ? "success" : "critical"}>
-          {runnerReady ? "Runner ready" : "No mission runner"}
-        </StatusChip>
-      </div>
-      <div className="top-actions">
-        <time>{clock}</time>
-      </div>
-    </header>
-  )
-}
-
-function BatteryCard({ voltage }: { voltage: number | null }) {
-  const percent = voltage === null ? 0 : batteryPercent(voltage)
-  const low = voltage !== null && voltage < LOW_VOLTS
+function BatteryGauge({ value }: { value: number | null }) {
+  const percent = value ?? 0
+  const tone =
+    percent < CRITICAL_BATTERY ? "critical" : percent < LOW_BATTERY ? "warning" : "success"
   const circumference = 2 * Math.PI * 42
   return (
+    <div className={`battery-gauge ${tone}`}>
+      <svg aria-hidden="true" viewBox="0 0 100 100">
+        <circle className="gauge-track" cx="50" cy="50" r="42" />
+        <circle
+          className="gauge-value"
+          cx="50"
+          cy="50"
+          r="42"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - percent / 100)}
+        />
+      </svg>
+      <div>
+        <strong>{value === null ? "--" : `${value}%`}</strong>
+        <span>POWER</span>
+      </div>
+    </div>
+  )
+}
+
+/** Battery from the drone, and how long the current mission has been flying. */
+function BatteryCard({ voltage, status }: { voltage: number | null; status: MissionStatus | null }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 500)
+    return () => window.clearInterval(timer)
+  }, [])
+  const percent = voltage === null ? null : batteryPercent(voltage)
+  const flightSeconds = status?.startedAt ? ((status.endedAt ?? now) - status.startedAt) / 1000 : 0
+  return (
     <GlassCard
-      action={low ? <StatusChip tone="warning">LOW</StatusChip> : undefined}
-      className={`battery-card ${low ? "low" : ""}`}
+      className={`battery-card ${percent !== null && percent < LOW_BATTERY ? "low" : ""}`}
       title="Battery"
     >
       <div className="battery-content">
-        <div className={`battery-gauge ${low ? "warning" : "success"}`}>
-          <svg aria-hidden="true" viewBox="0 0 100 100">
-            <circle className="gauge-track" cx="50" cy="50" r="42" />
-            <circle
-              className="gauge-value"
-              cx="50"
-              cy="50"
-              r="42"
-              strokeDasharray={circumference}
-              strokeDashoffset={circumference * (1 - percent / 100)}
-            />
-          </svg>
-          <div>
-            <strong>{voltage === null ? "--" : `${percent}%`}</strong>
-            <span>CHARGE</span>
-          </div>
-        </div>
+        <BatteryGauge value={percent} />
         <div className="battery-details">
           <div>
             <span>VOLTAGE</span>
             <strong>{voltage === null ? "--" : `${voltage.toFixed(2)} V`}</strong>
           </div>
           <div>
-            <span>{low ? "CHARGE OR SWAP" : "WARNS BELOW"}</span>
-            <strong>{LOW_VOLTS.toFixed(1)} V</strong>
+            <span>FLIGHT TIME</span>
+            <strong>{formatMinutesSeconds(flightSeconds)}</strong>
           </div>
         </div>
       </div>
@@ -176,36 +118,28 @@ function BatteryCard({ voltage }: { voltage: number | null }) {
   )
 }
 
-function MissionCard({ status, description }: { status: MissionStatus | null; description?: string }) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 500)
-    return () => window.clearInterval(timer)
-  }, [])
-  const state = status?.state ?? "idle"
-  const seconds = status?.startedAt ? ((status.endedAt ?? now) - status.startedAt) / 1000 : 0
-  return (
-    <GlassCard
-      action={<StatusChip tone={stateTones[state]}>{stateLabels[state]}</StatusChip>}
-      className="mission-card"
-      title="Mission"
-    >
-      <div className="flight-time">
-        <span>FLIGHT TIME</span>
-        <strong>{formatClock(Math.max(0, seconds))}</strong>
-      </div>
-      <p className="mission-status">{status ? status.message : "Start mission_runner.py"}</p>
-      {description && <p className="mission-description">{description}</p>}
-    </GlassCard>
-  )
-}
-
-function AttitudeArc({ className, label, value }: { className: string; label: string; value: string }) {
+function AttitudeArc({
+  className,
+  label,
+  progress,
+  value,
+}: {
+  className: string
+  label: string
+  progress: number
+  value: string
+}) {
+  const fill = Math.max(3, Math.min(100, progress))
   return (
     <div className={`attitude ${className}`}>
       <svg aria-hidden="true" viewBox="0 0 200 100">
         <path d="M10 88C26 24 161 2 191 71" />
-        <path className="arc-active" d="M10 88C26 24 161 2 191 71" pathLength="100" />
+        <path
+          className="arc-active"
+          d="M10 88C26 24 161 2 191 71"
+          pathLength="100"
+          style={{ strokeDasharray: `${fill} ${100 - fill}` }}
+        />
       </svg>
       <span>
         {label} <b>{value}</b>
@@ -214,33 +148,134 @@ function AttitudeArc({ className, label, value }: { className: string; label: st
   )
 }
 
-/** The drone in 3D, tilted like the real one. */
-function Hero({ flight }: { flight: Flight }) {
-  const { roll, pitch, yaw, live } = flight
+function useHistory(value: number, length = 40) {
+  const [history, setHistory] = useState<number[]>([value])
+  useEffect(() => {
+    setHistory((current) => [...current.slice(-(length - 1)), value])
+  }, [value, length])
+  return history
+}
+
+function Sparkline({ values }: { values: number[] }) {
+  const max = Math.max(...values, 0.5)
+  const min = Math.min(...values, 0)
+  const range = max - min || 1
+  const points = values
+    .map((value, index) => {
+      const x = (index / Math.max(1, values.length - 1)) * 96
+      const y = 26 - ((value - min) / range) * 22
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(" ")
   return (
-    <main className="hero speed-low">
-      <div className="hero-glow" />
-      <div className="model-stage">
-        <DroneScene paused={!live} pitch={pitch} roll={roll} speed="low" yaw={yaw} />
+    <svg aria-hidden="true" className="h-7 w-24" viewBox="0 0 96 28">
+      <polyline
+        fill="none"
+        points={points}
+        stroke="var(--secondary)"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.6"
+      />
+    </svg>
+  )
+}
+
+/** Rocky in 3D, tilted like the real drone. */
+function Hero({
+  roll,
+  pitch,
+  yaw,
+  speed,
+  live,
+  onHome,
+}: {
+  roll: number
+  pitch: number
+  yaw: number
+  speed: number
+  live: boolean
+  onHome: () => void
+}) {
+  const level = speedLevel(speed)
+  return (
+    <main className={`hero speed-${level}`}>
+      <div className="flight-stage-heading">
+        <span>FLAMENGO · LIVE AIRFRAME</span>
+        <strong>Rocky</strong>
       </div>
-      <AttitudeArc className="roll" label="ROLL" value={live ? signed(roll) : "--"} />
-      <AttitudeArc className="pitch" label="PITCH" value={live ? signed(pitch) : "--"} />
-      <AttitudeArc className="yaw" label="YAW" value={live ? `${Math.round(yaw)}°` : "--"} />
+      <button
+        aria-label="Back to mission select"
+        className="flight-home"
+        onClick={onHome}
+        title="Mission select"
+        type="button"
+      >
+        <Icon name="home" size={20} />
+      </button>
+      <div className="model-stage">
+        <DroneScene paused={!live} pitch={pitch} roll={roll} speed={level} yaw={yaw} />
+      </div>
+      <AttitudeArc
+        className="roll"
+        label="ROLL"
+        progress={(Math.abs(roll) / 45) * 100}
+        value={live ? signed(roll) : "--"}
+      />
+      <AttitudeArc
+        className="pitch"
+        label="PITCH"
+        progress={(Math.abs(pitch) / 30) * 100}
+        value={live ? signed(pitch) : "--"}
+      />
+      <AttitudeArc
+        className="yaw"
+        label="YAW"
+        progress={(((yaw % 360) + 360) % 360) / 3.6}
+        value={live ? `${Math.round(yaw)}°` : "--"}
+      />
+      <div className="axis-gizmo" aria-label="Orientation axes">
+        <i className="axis-x" />
+        <i className="axis-y" />
+        <i className="axis-z" />
+        <span>X</span>
+        <span>Y</span>
+        <span>Z</span>
+      </div>
     </main>
   )
 }
 
-const HEIGHT_SCALE_CM = 80 // top of the ruler; the missions fly at 25-40 cm
-
-function HeightCard({ height, live }: { height: number | null; live: boolean }) {
-  const cm = height === null ? null : Math.max(0, height * 100)
-  const ratio = Math.min(1, (cm ?? 0) / HEIGHT_SCALE_CM)
-  const markerBottom = 13 + ratio * 70
-  const ticks = Array.from({ length: 9 }, (_, index) => (HEIGHT_SCALE_CM / 8) * (8 - index))
+function VelocityCard({ value, live }: { value: number; live: boolean }) {
+  const history = useHistory(value, 52)
+  const level = speedLevel(value)
   return (
-    <GlassCard className={`altitude-card ${live ? "" : "signal-lost"}`} title="Height">
+    <GlassCard className={`velocity-card velocity-${level}`} title="Velocity">
+      <div className="velocity-reading">
+        <strong>{live ? value.toFixed(2) : "--"}</strong>
+        <span>m/s</span>
+      </div>
+      <div className="velocity-trace">
+        <Sparkline values={history} />
+        <span>{level} speed</span>
+      </div>
+    </GlassCard>
+  )
+}
+
+function AltitudeCard({ height, live }: { height: number | null; live: boolean }) {
+  const cm = height === null || !live ? null : Math.max(0, height * 100)
+  const ratio = Math.min(1, (cm ?? 0) / ALTITUDE_SCALE_CM)
+  const markerBottom = 13 + ratio * 70
+  const ticks = Array.from({ length: 9 }, (_, index) => (ALTITUDE_SCALE_CM / 8) * (8 - index))
+  return (
+    <GlassCard
+      action={<StatusChip tone="accent">AGL</StatusChip>}
+      className={`altitude-card ${cm === null ? "signal-lost" : ""}`}
+      title="Altitude"
+    >
       <div className="altitude-readout">
-        <strong>{cm === null || !live ? "--" : cm.toFixed(0)}</strong>
+        <strong>{cm === null ? "--" : cm.toFixed(0)}</strong>
         <span>cm</span>
       </div>
       <div className="altitude-scene">
@@ -270,38 +305,26 @@ function HeightCard({ height, live }: { height: number | null; live: boolean }) 
   )
 }
 
-function LogCard({ log }: { log: string[] }) {
-  return (
-    <GlassCard className="log-card" title="Mission log">
-      {log.length ? (
-        <ol className="mission-log">
-          {log.map((line, index) => (
-            <li key={index}>{line}</li>
-          ))}
-        </ol>
-      ) : (
-        <p className="mission-log-empty">The mission's messages appear here.</p>
-      )}
-    </GlassCard>
-  )
-}
-
 function DockButton({
   icon,
   label,
   active,
   critical,
+  tone,
   onClick,
 }: {
   icon: IconName
   label: string
   active?: boolean
   critical?: boolean
+  tone?: "success" | "warning" | "accent"
   onClick: () => void
 }) {
   return (
     <button
-      className={`dock-button ${active ? "active" : ""} ${critical ? "critical" : ""}`}
+      className={`dock-button ${active ? "active" : ""} ${critical ? "critical" : ""} ${
+        tone ? `tone-${tone}` : ""
+      }`}
       onClick={onClick}
       type="button"
     >
@@ -313,73 +336,97 @@ function DockButton({
   )
 }
 
+/** Start this mission, stop it (Rocky lands), or go on to the next one. */
 function ControlDock({
   flying,
+  onStart,
   onStop,
   onNextMission,
 }: {
   flying: boolean
+  onStart: () => void
   onStop: () => void
   onNextMission: () => void
 }) {
   const [stopArmed, setStopArmed] = useState(false)
 
-  useEffect(() => {
-    if (!stopArmed) return
-    const timeout = window.setTimeout(() => setStopArmed(false), 3000)
-    return () => window.clearTimeout(timeout)
-  }, [stopArmed])
-
-  // Two clicks, so a stray click cannot end a mission.
-  function stop() {
-    if (stopArmed) {
-      onStop()
-      setStopArmed(false)
-    } else {
-      setStopArmed(true)
-    }
-  }
-
   return (
-    <nav aria-label="Mission controls" className="control-dock glass-card">
-      <DockButton
-        active={stopArmed}
-        critical
-        icon="stop"
-        label={stopArmed ? "Confirm: land now" : "Stop mission"}
-        onClick={stop}
-      />
-      <span className="dock-divider" />
-      <DockButton active={!flying} icon="arrowRight" label="Next mission" onClick={onNextMission} />
-    </nav>
+    <>
+      <nav aria-label="Flight controls" className="control-dock glass-card">
+        <DockButton active={flying} icon="play" label="Start" onClick={onStart} tone="success" />
+        <DockButton
+          active={stopArmed}
+          critical
+          icon="stop"
+          label="Stop mission"
+          onClick={() => setStopArmed(true)}
+        />
+        <span className="dock-divider" />
+        <DockButton icon="arrowRight" label="Next mission" onClick={onNextMission} tone="accent" />
+      </nav>
+      {stopArmed && (
+        <div
+          aria-describedby="stop-description"
+          aria-labelledby="stop-title"
+          aria-modal="true"
+          className="emergency-confirmation"
+          role="alertdialog"
+        >
+          <div className="emergency-copy">
+            <span>FINAL CHECK</span>
+            <h2 id="stop-title">Land Rocky now?</h2>
+            <p id="stop-description">
+              The mission stops and Rocky lands where it is, the same as Ctrl+C on the mission.
+            </p>
+          </div>
+          <button
+            className="emergency-confirm"
+            onClick={() => {
+              onStop()
+              setStopArmed(false)
+            }}
+            type="button"
+          >
+            <Icon name="stop" size={48} />
+            Stop and land
+          </button>
+          <button className="emergency-cancel" onClick={() => setStopArmed(false)} type="button">
+            Cancel — keep flying
+          </button>
+        </div>
+      )}
+    </>
   )
 }
 
 export default function App() {
   const [view, setView] = useState<"home" | "dashboard">("home")
   // The journey mission last started; -1 is the launch point.
-  const [missionIndex, setMissionIndex] = useState(-1)
+  const [activeMissionIndex, setActiveMissionIndex] = useState(-1)
+  // Back on the journey from Next mission: show the next mission's story first.
+  const [advance, setAdvance] = useState(false)
   const [message, setMessage] = useState("")
   const hub = useHub()
-  const status = hub.status
+  const { flight, status } = hub
   const flying = status?.state === "running" || status?.state === "stopping"
-  const mission = journeyMissions[missionIndex]
 
   // A new answer from the mission runner replaces any message about reaching it.
   useEffect(() => setMessage(""), [status])
 
-  /** Ask the mission runner to fly a journey mission (Erid Docking takes this round's guesses). */
-  function startMission(missionId: string) {
+  /** Ask the mission runner to fly a journey mission (Erid docking takes this round's guesses). */
+  function startMission(index: number) {
+    const mission = journeyMissions[index]
+    if (!mission) return
     if (!hub.connected) {
-      setMessage("Not started: the telemetry hub is not running (telemetry_server.py).")
+      setMessage("Not started: the telemetry hub is not running (start.py).")
       return
     }
     const guesses =
-      missionId === "erid"
+      mission.order === 5
         ? takeRoundGuesses().map(({ turnDeg, distanceIn }) => ({ turnDeg, distanceIn }))
         : undefined
-    hub.start(missionId, guesses)
-    if (!status) setMessage("Sent, but no mission runner answered: start mission_runner.py.")
+    hub.start(mission.order, guesses)
+    if (!status) setMessage("Sent, but no mission runner answered: is start.py running?")
   }
 
   function stopMission() {
@@ -390,59 +437,51 @@ export default function App() {
   if (view === "home") {
     return (
       <HomePage
-        startIndex={missionIndex}
-        onStart={(index) => {
-          setMissionIndex(index)
-          if (journeyMissions[index]) startMission(journeyMissions[index].id)
+        advance={advance}
+        initialSelectedIndex={activeMissionIndex}
+        onStart={(missionIndex) => {
+          setActiveMissionIndex(missionIndex)
+          setAdvance(false)
+          startMission(missionIndex)
           setView("dashboard")
         }}
       />
     )
   }
 
-  const stateClass = status?.state ?? "idle"
   return (
     <div className="app-shell" data-theme="dark">
       <div aria-hidden="true" className="background-grid" />
-      <div className="dashboard-content">
-        <TopBar
-          code={mission ? `MISSION ${mission.code}` : "AMAZE"}
-          live={hub.flight.live}
-          onHome={() => setView("home")}
-          runnerReady={status !== null}
-          title={mission?.title ?? "Launch point"}
-        />
-        <div className="dashboard-layout">
-          <aside aria-label="Battery and mission" className="left-column">
-            <BatteryCard voltage={hub.flight.voltage} />
-            <MissionCard description={mission?.description} status={status} />
-          </aside>
-          <Hero flight={hub.flight} />
-          <aside aria-label="Height and log" className="right-column">
-            <HeightCard height={hub.flight.height} live={hub.flight.live} />
-            <LogCard log={hub.log} />
-          </aside>
-        </div>
-      </div>
-      <div className="dashboard-footer">
-        {message && (
-          <p className="control-message" role="status">
-            {message}
-          </p>
-        )}
-        <ControlDock
-          flying={flying}
-          onNextMission={() => {
-            // Back to the journey with the next mission selected (after the last, the launch point).
-            setMissionIndex((index) => (index + 1 < journeyMissions.length ? index + 1 : -1))
-            setView("home")
-          }}
-          onStop={stopMission}
-        />
-        <div className={`flight-state state-${stateClass}`} aria-hidden="true">
-          {status?.message ?? "No mission runner"}
-        </div>
-      </div>
+      <Hero
+        live={flight.live}
+        onHome={() => {
+          setAdvance(false)
+          setView("home")
+        }}
+        pitch={flight.pitch}
+        roll={flight.roll}
+        speed={flight.speed}
+        yaw={flight.yaw}
+      />
+      <aside aria-label="Primary flight telemetry" className="right-column">
+        <BatteryCard status={status} voltage={flight.voltage} />
+        <VelocityCard live={flight.live} value={flight.speed} />
+        <AltitudeCard height={flight.height} live={flight.live} />
+      </aside>
+      <ControlDock
+        flying={flying}
+        onNextMission={() => {
+          setAdvance(true)
+          setView("home")
+        }}
+        onStart={() => startMission(activeMissionIndex)}
+        onStop={stopMission}
+      />
+      {message && (
+        <p className="control-message" role="status">
+          {message}
+        </p>
+      )}
       <p aria-live="polite" className="sr-only">
         {status?.message ?? "No mission runner"}
       </p>

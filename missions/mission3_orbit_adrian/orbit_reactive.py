@@ -5,7 +5,7 @@ Crazyflie 2.x finds a nearby object with the Multi-ranger deck and orbits it.
 
 MISSION
 -------
-  1. Take off and climb to FLIGHT_HEIGHT (~4.5 ft). Sensing only starts
+  1. Take off and climb to FLIGHT_HEIGHT (~4.1 ft). Sensing only starts
      once it's actually holding that altitude.
   2. FORWARD: fly FORWARD_DISTANCE (~2 ft) straight ahead. Stops early only
      if something is within FRONT_CLEARANCE (0.45 m) ahead, or within
@@ -56,7 +56,7 @@ except ImportError:  # run as a script from inside algorithms/
 # ---------------------------------------------------------------------
 DECKS = ("bcFlow2", "bcMultiranger")  # checked before takeoff
 
-FLIGHT_HEIGHT = 1.37  # meters (~4.5 ft), altitude above ground
+FLIGHT_HEIGHT = 1.25  # meters (~4.1 ft), altitude above ground
 TAKEOFF_DURATION = 3.0  # seconds to climb to FLIGHT_HEIGHT
 DESIRED_STANDOFF = 0.65  # meters, target gap between drone and object surface
 # Mid-orbit, if the object is closer than this, temporarily widen the circle

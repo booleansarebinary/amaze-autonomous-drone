@@ -27,7 +27,7 @@ The sections below run each part on its own.
 
 ## Missions (missions/)
 
-    uv run python main.py 1      # 1 Astrophage Collection ... 5 Erid Docking
+    uv run python main.py 1      # 1 Astrophage Collection ... 5 Erid docking
 
 Each mission's scripts are copies from its branch (mission1_collect_the_astrophage
 and so on). Change flight code on the branch, then copy it here. Every mission
@@ -39,10 +39,10 @@ sends battery, attitude and position to the hub once connected
     uv run python mission_runner.py           # on the laptop with the Crazyradio
     uv run python mission_runner.py --fake    # fake flights, no drone
 
-Start Mission on the dashboard's journey asks the runner to run that mission;
-for Erid Docking it flies the round's guesses. Stop mission (bottom bar, click
-twice) sends the mission Ctrl+C, so it lands the way Ctrl+C in a terminal does.
-The mission's status, flight time and console lines show on the dashboard.
+Start Mission on the dashboard's journey (or Start on the flight screen) asks
+the runner to run that mission; for Erid docking it flies the round's guesses.
+Stop mission (then "Stop and land") sends the mission Ctrl+C, so it lands the
+way Ctrl+C in a terminal does. The runner prints each mission's console lines.
 
 ## Telemetry hub (telemetry_server.py)
 
@@ -59,14 +59,18 @@ telemetry whenever no mission is sending.
     pnpm install
     pnpm dev                    # http://localhost:8443
 
-The journey shows the five missions in flight order (their initials spell
-AMAZE). Erid Docking takes the players' guesses: a turn to the left (0-90
+The design is the Figma Make design (the "Design Drone Mission Dashboard" zip),
+wired to the hub. The journey shows the five missions in flight order (their
+initials spell AMAZE), with Rocky's story card before each. Erid docking takes
+the players' guesses: a turn to the left (0-90
 degrees) and a distance in inches. Each guess goes through the hub to the
 leaderboard, so the hub has to be running.
 
-The flight screen shows what the drone sends while a mission flies: battery,
-roll/pitch/yaw on the 3D drone, and height; plus the mission's status, flight
-time and log. To use another hub, copy `.env.example` to `.env.local`.
+The flight screen shows what the drone sends while a mission flies: roll, pitch
+and yaw on Rocky in 3D, battery (with the mission's flight time), velocity
+(worked out from the position) and altitude. Start, Stop mission and Next
+mission are at the bottom. To use another hub, copy `.env.example` to
+`.env.local`.
 
 ## Leaderboard (leaderboard/)
 
@@ -74,10 +78,11 @@ time and log. To use another hub, copy `.env.example` to `.env.local`.
     npm install
     npm run dev                 # http://localhost:5173
 
-Set the Erid Docking target on Mission setup (http://localhost:5173/?view=setup):
-the turn to the left and the distance in inches. The board listens on the hub
-for guesses from the mission dashboard and ranks each one by how far from the
-target it would land, as a percentage of the target distance.
+On the dashboard's Erid docking card the operator picks the target zone (1-3,
+the same zones as `ZONES` in Mission 5's docking_input.py). Each guess goes to
+the board with its zone's target and is ranked by how far from it the guess
+would land, as a percentage of the target distance. Mission setup
+(http://localhost:5173/?view=setup) only resets the board.
 
 ## Open MCT telemetry (dashboard/)
 

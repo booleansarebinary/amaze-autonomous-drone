@@ -166,14 +166,3 @@ test("Erid Docking scores the miss distance as a percentage of the target distan
   assert.throws(() => missPercent(91, 40, 0, 40));
   assert.throws(() => missPercent(0, 40, 0, 0));
 });
-
-test("the target turn is saved and locked like the distance", () => {
-  const mission = new Mission(look), player = mission.register("Ada");
-  mission.configure(41.2, "in", 29.1);
-  assert.equal(mission.snapshot().targetTurn, 29.1);
-  assert.throws(() => mission.configure(41.2, "in", 91));
-  mission.submitGuess(player.id, 40);
-  assert.throws(() => mission.configure(41.2, "in", 30));
-  const copy = new Mission(look); copy.restore(mission.snapshot());
-  assert.equal(copy.snapshot().targetTurn, 29.1);
-});

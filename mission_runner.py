@@ -6,14 +6,14 @@
 
 The dashboard never talks to the drone. It sends commands to the hub:
 
-    {"command": "startMission", "mission": "erid", "guesses": [{"turnDeg": 30, "distanceIn": 40}]}
+    {"command": "startMission", "mission": 5, "guesses": [{"turnDeg": 30, "distanceIn": 40}]}
     {"command": "stopMission"}
     {"command": "missionStatus"}                 # ask for the status
 
 and this runner, the only thing that starts mission scripts (and so uses the
 radio), runs `main.py <n>` for them. It reports back through the hub:
 
-    {"missionStatus": {"mission": "erid", "state": "running", "message": "..."}}
+    {"missionStatus": {"mission": 5, "state": "running", "message": "..."}}
     {"missionLog": "[  12.3s] INFO          Taking off"}
 
 state is idle, running, stopping, done, stopped or failed; startedAt and
@@ -39,8 +39,9 @@ from websockets.exceptions import ConnectionClosed
 
 HUB = "ws://localhost:8765"
 ROOT = Path(__file__).resolve().parent
-# Dashboard mission id -> main.py mission number
-NUMBERS = {"astrophage": "1", "meet-ryland": "2", "adrian": "3", "zigzag": "4", "erid": "5"}
+# Missions are numbered 1 to 5 in flight order, as in main.py
+MISSIONS = (1, 2, 3, 4, 5)
+ERID_DOCKING = 5  # flies the players' guesses
 
 
 class Runner:
@@ -73,7 +74,7 @@ class Runner:
         await self.send({"missionStatus": self.status})
 
     def command_for(self, mission: str, guesses: list[tuple[float, float]]) -> list[str]:
-        number = NUMBERS[mission]
+        number = str(mission)
         guess_args = [str(v) for turn, inches in guesses for v in ("--guess", turn, inches)]
         if self.fake:
             # Fake flights: Mission 5 flies the guesses, the others the Mission 1 route.
@@ -85,7 +86,7 @@ class Runner:
         if self.process is not None:
             await self.send({"missionStatus": self.status})
             return
-        if mission not in NUMBERS:
+        if mission not in MISSIONS:
             await self.set_status(mission, "failed", f"Unknown mission {mission!r}")
             return
         try:
@@ -93,7 +94,7 @@ class Runner:
         except (TypeError, KeyError, ValueError):
             await self.set_status(mission, "failed", "Invalid guesses")
             return
-        if mission == "erid" and not guesses:
+        if mission == ERID_DOCKING and not guesses:
             await self.set_status(mission, "failed", "Erid Docking needs at least one guess")
             return
         command = self.command_for(mission, guesses)
@@ -107,7 +108,7 @@ class Runner:
             preexec_fn=_mission_process_setup,
         )
         kind = "fake " if self.fake else ""
-        await self.set_status(mission, "running", f"Mission {NUMBERS[mission]} {kind}running")
+        await self.set_status(mission, "running", f"Mission {mission} {kind}running")
         asyncio.create_task(self.watch(mission, self.process))
 
     async def watch(self, mission, process) -> None:
@@ -118,7 +119,7 @@ class Runner:
             await self.send({"missionLog": line})
         code = await process.wait()
         self.process = None
-        number = NUMBERS[mission]
+        number = mission
         if self.status["state"] == "stopping":
             await self.set_status(mission, "stopped", f"Mission {number} stopped")
         elif code == 0:

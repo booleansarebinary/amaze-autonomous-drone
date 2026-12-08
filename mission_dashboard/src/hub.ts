@@ -14,6 +14,7 @@ export type Flight = {
   pitch: number
   yaw: number
   height: number | null // [m]
+  speed: number // [m/s], worked out from the position
   live: boolean // a frame arrived in the last 2 s
 }
 
@@ -30,7 +31,16 @@ export type Guess = { turnDeg: number; distanceIn: number }
 
 const LIVE_MS = 2000
 const LOG_LINES = 5
-const noFlight: Flight = { voltage: null, roll: 0, pitch: 0, yaw: 0, height: null, live: false }
+const noFlight: Flight = {
+  voltage: null,
+  roll: 0,
+  pitch: 0,
+  yaw: 0,
+  height: null,
+  speed: 0,
+  live: false,
+}
+type Position = { x: number; y: number; z: number; at: number }
 const finite = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined)
 
 /** Battery charge [%] from one cell's voltage, 3.0 V empty to 4.2 V full. */
@@ -41,6 +51,7 @@ export const batteryPercent = (voltage: number) =>
 export default function useHub() {
   const socket = useRef<WebSocket | null>(null)
   const lastFrame = useRef(0)
+  const lastPosition = useRef<Position | null>(null)
   const [connected, setConnected] = useState(false)
   const [flight, setFlight] = useState<Flight>(noFlight)
   const [status, setStatus] = useState<MissionStatus | null>(null) // null: no runner answered
@@ -68,13 +79,26 @@ export default function useHub() {
           setLog((lines) => [...lines.slice(1 - LOG_LINES), data.missionLog])
         const values = data.values
         if (values && typeof values === "object") {
-          lastFrame.current = Date.now()
+          const now = Date.now()
+          lastFrame.current = now
+          const x = finite(values["drone.position.x"])
+          const y = finite(values["drone.position.y"])
+          const z = finite(values["drone.position.z"])
+          let speed: number | undefined
+          if (x !== undefined && y !== undefined && z !== undefined) {
+            const last = lastPosition.current
+            if (last && now - last.at > 0 && now - last.at < 1000)
+              speed = Math.hypot(x - last.x, y - last.y, z - last.z) / ((now - last.at) / 1000)
+            lastPosition.current = { x, y, z, at: now }
+          }
           setFlight((current) => ({
             voltage: finite(values["drone.battery.voltage"]) ?? current.voltage,
             roll: finite(values["drone.attitude.roll"]) ?? current.roll,
             pitch: finite(values["drone.attitude.pitch"]) ?? current.pitch,
             yaw: finite(values["drone.attitude.yaw"]) ?? current.yaw,
-            height: finite(values["drone.position.z"]) ?? current.height,
+            height: z ?? current.height,
+            // Smoothed, as positions arrive ten times a second
+            speed: speed === undefined ? current.speed : current.speed * 0.7 + speed * 0.3,
             live: true,
           }))
         }
@@ -90,7 +114,7 @@ export default function useHub() {
     // Telemetry goes quiet when a mission ends or the drone is off.
     const watchdog = window.setInterval(() => {
       if (Date.now() - lastFrame.current > LIVE_MS)
-        setFlight((current) => (current.live ? { ...current, live: false } : current))
+        setFlight((current) => (current.live ? { ...current, speed: 0, live: false } : current))
     }, 500)
     return () => {
       active = false
@@ -111,7 +135,8 @@ export default function useHub() {
     flight,
     status,
     log,
-    start(mission: string, guesses?: Guess[]) {
+    /** mission: its number, 1 to 5 */
+    start(mission: number, guesses?: Guess[]) {
       setLog([])
       return send({ command: "startMission", mission, guesses })
     },
