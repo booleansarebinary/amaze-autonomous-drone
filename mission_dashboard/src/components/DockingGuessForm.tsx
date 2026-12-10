@@ -6,7 +6,8 @@ import { HUB_URL } from "../hub"
 // guesses how far to turn left and how far to fly. Each guess goes through the
 // telemetry hub to the leaderboard with its zone's target, which it is scored
 // against, and is kept in this browser as this round's list. Start Mission sends
-// the round's guesses to the mission runner, which flies them.
+// the round's closest guess (by the leaderboard's score) to the mission runner,
+// which flies it.
 
 export type DockingGuess = {
   name: string

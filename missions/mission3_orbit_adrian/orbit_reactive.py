@@ -5,10 +5,10 @@ Crazyflie 2.x finds a nearby object with the Multi-ranger deck and orbits it.
 
 MISSION
 -------
-  1. Take off and climb to FLIGHT_HEIGHT (~4.1 ft). Sensing only starts
+  1. Take off and climb to FLIGHT_HEIGHT (~4.5 ft). Sensing only starts
      once it's actually holding that altitude.
   2. FORWARD: fly FORWARD_DISTANCE (~2 ft) straight ahead. Stops early only
-     if something is within FRONT_CLEARANCE (0.45 m) ahead, or within
+     if something is within FRONT_CLEARANCE (0.8 m) ahead, or within
      SIDE_CLEARANCE of either side (passing the object).
   3. FIND, from there: sweep the front sensor around straight ahead, else
      rotate in place with all 4 sensors and take the CLOSEST thing within
@@ -56,7 +56,7 @@ except ImportError:  # run as a script from inside algorithms/
 # ---------------------------------------------------------------------
 DECKS = ("bcFlow2", "bcMultiranger")  # checked before takeoff
 
-FLIGHT_HEIGHT = 1.25  # meters (~4.1 ft), altitude above ground
+FLIGHT_HEIGHT = 1.37  # meters (~4.5 ft), altitude above ground
 TAKEOFF_DURATION = 3.0  # seconds to climb to FLIGHT_HEIGHT
 DESIRED_STANDOFF = 0.65  # meters, target gap between drone and object surface
 # Mid-orbit, if the object is closer than this, temporarily widen the circle
@@ -107,9 +107,9 @@ ORBIT_HZ = 20  # position setpoint rate while orbiting
 FORWARD_DISTANCE = 0.61  # m (~2 ft) to fly straight ahead before scanning
 FORWARD_SPEED = 0.2  # m/s
 SIDE_CLEARANCE = 0.5  # m, stop the forward leg if a side sensor sees something this close
-# Stop the forward leg if something is this close ahead. Closer than the orbit
-# distance is fine here: the approach step backs up to DESIRED_STANDOFF after.
-FRONT_CLEARANCE = SAFETY_DISTANCE + 0.05  # m
+# Stop the forward leg if something is this close ahead. Kept outside the orbit
+# distance: the drone hovers ~10 s aiming after this, and drifts while it does.
+FRONT_CLEARANCE = DESIRED_STANDOFF + 0.15  # m
 APPROACH_SPEED = 0.2  # m/s, max speed while flying toward the object
 APPROACH_TOLERANCE = 0.08  # m, "at orbit distance" if within this of DESIRED_STANDOFF
 APPROACH_TIMEOUT = 15.0  # s, give up approaching after this long

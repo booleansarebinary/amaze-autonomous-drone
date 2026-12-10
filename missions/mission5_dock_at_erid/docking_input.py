@@ -4,7 +4,6 @@ The target is TARGET_ANGLE / TARGET_DISTANCE in docking.py (the dashboard will
 pass its own values to `play_round` instead).
 """
 
-import math
 from dataclasses import dataclass
 
 from docking import MAX_TURN, play_round
@@ -20,21 +19,21 @@ INCH = 0.0254  # [m]
 
 @dataclass
 class Zone:
-    """A zone's center in inches from the drone's takeoff spot, measured like
-    Mission 1: +y straight ahead (the way the drone faces), +x to its left."""
+    """A zone's center, measured from the drone's takeoff spot: turn left
+    `angle_deg` from straight ahead, then fly `distance_in` inches."""
 
-    x_in: float
-    y_in: float
+    angle_deg: float
+    distance_in: float
 
     @property
     def measured_distance(self) -> float:
         """Straight-line distance from takeoff [m]."""
-        return math.hypot(self.x_in, self.y_in) * INCH
+        return self.distance_in * INCH
 
     @property
     def measured_angle(self) -> float:
         """Turn to the left from straight ahead [deg]: 0 ahead, 90 straight left."""
-        return math.degrees(math.atan2(self.x_in, self.y_in))
+        return self.angle_deg
 
 
 def ask_angle() -> float:
@@ -54,9 +53,9 @@ def ask_angle() -> float:
             return angle
 
 
-# TODO: PLACEHOLDER VALUES, FIND ZONES AND MEASURE ONCE ARENA IS PRINTED
-# (x, y) in inches. Every zone must be ahead of the drone or to its left (x >= 0, y >= 0).
-ZONES = [Zone(0, 39.4), Zone(20, 36), Zone(36, 20)]
+# (turn left [deg], distance [in]), measured on the arena. Same as ERID_ZONES in
+# mission_dashboard/src/data/eridZones.ts (keep the two in step).
+ZONES = [Zone(30, 55.5), Zone(5, 87.3), Zone(45, 104.5)]
 for _zone in ZONES:
     if not 0 <= _zone.measured_angle <= MAX_TURN:
         raise SystemExit(f"{_zone} is not ahead of the drone or to its left; fix ZONES.")

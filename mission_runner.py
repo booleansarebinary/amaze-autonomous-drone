@@ -90,8 +90,9 @@ class Runner:
             await self.set_status(mission, "failed", f"Unknown mission {mission!r}")
             return
         try:
+            names = [str(g.get("name") or "").strip() for g in guesses or []]
             guesses = [(float(g["turnDeg"]), float(g["distanceIn"])) for g in guesses or []]
-        except (TypeError, KeyError, ValueError):
+        except (TypeError, KeyError, ValueError, AttributeError):
             await self.set_status(mission, "failed", "Invalid guesses")
             return
         if mission == ERID_DOCKING and not guesses:
@@ -108,7 +109,8 @@ class Runner:
             preexec_fn=_mission_process_setup,
         )
         kind = "fake " if self.fake else ""
-        await self.set_status(mission, "running", f"Mission {mission} {kind}running")
+        whose = f": flying {', '.join(names)}'s guess" if any(names) else ""
+        await self.set_status(mission, "running", f"Mission {mission} {kind}running{whose}")
         asyncio.create_task(self.watch(mission, self.process))
 
     async def watch(self, mission, process) -> None:

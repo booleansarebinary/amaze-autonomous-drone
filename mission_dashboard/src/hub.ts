@@ -27,7 +27,7 @@ export type MissionStatus = {
   endedAt?: number
 }
 
-export type Guess = { turnDeg: number; distanceIn: number }
+export type Guess = { turnDeg: number; distanceIn: number; name?: string }
 
 const LIVE_MS = 2000
 const LOG_LINES = 5

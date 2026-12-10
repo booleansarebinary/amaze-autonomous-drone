@@ -81,7 +81,9 @@ mission are at the bottom. To use another hub, copy `.env.example` to
 On the dashboard's Erid docking card the operator picks the target zone (1-3,
 the same zones as `ZONES` in Mission 5's docking_input.py). Each guess goes to
 the board with its zone's target and is ranked by how far from it the guess
-would land, as a percentage of the target distance. Mission setup
+would land, as a percentage of the target distance. Start Mission flies only
+the round's closest guess by that score (zones don't matter, only the error)
+and the dashboard says whose it is. Mission setup
 (http://localhost:5173/?view=setup) only resets the board.
 
 ## Open MCT telemetry (dashboard/)

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import DroneScene from "./components/DroneScene"
 import HomePage from "./components/HomePage"
 import { takeRoundGuesses } from "./components/DockingGuessForm"
+import { guessMissPercent } from "./data/eridZones"
 import { journeyMissions } from "./data/journeyMissions"
 import Icon, { type IconName } from "./components/Icons"
 import useHub, { batteryPercent, type MissionStatus } from "./hub"
@@ -406,6 +407,8 @@ export default function App() {
   // Back on the journey from Next mission: show the next mission's story first.
   const [advance, setAdvance] = useState(false)
   const [message, setMessage] = useState("")
+  // Erid docking: whose guess the drone is flying (the closest of the round).
+  const [docking, setDocking] = useState("")
   const hub = useHub()
   const { flight, status } = hub
   const flying = status?.state === "running" || status?.state === "stopping"
@@ -421,10 +424,27 @@ export default function App() {
       setMessage("Not started: the telemetry hub is not running (start.py).")
       return
     }
-    const guesses =
-      mission.order === 5
-        ? takeRoundGuesses().map(({ turnDeg, distanceIn }) => ({ turnDeg, distanceIn }))
-        : undefined
+    let guesses
+    setDocking("")
+    if (mission.order === 5) {
+      // Fly only the closest guess. Each is scored against its own zone, as on
+      // the leaderboard, so guesses for different zones compare fairly.
+      const scored = takeRoundGuesses().map((guess) => ({
+        ...guess,
+        miss: guessMissPercent(guess.turnDeg, guess.distanceIn, guess.zone),
+      }))
+      const best = scored.reduce<(typeof scored)[number] | undefined>(
+        (a, b) => (a === undefined || b.miss < a.miss ? b : a),
+        undefined,
+      )
+      if (best) {
+        guesses = [{ turnDeg: best.turnDeg, distanceIn: best.distanceIn, name: best.name }]
+        setDocking(
+          `Flying ${best.name}'s guess, the closest of ${scored.length}: ` +
+            `${best.turnDeg}° left, ${best.distanceIn} in (${best.miss.toFixed(1)}% off).`,
+        )
+      }
+    }
     hub.start(mission.order, guesses)
     if (!status) setMessage("Sent, but no mission runner answered: is start.py running?")
   }
@@ -477,9 +497,9 @@ export default function App() {
         onStart={() => startMission(activeMissionIndex)}
         onStop={stopMission}
       />
-      {message && (
+      {(message || docking) && (
         <p className="control-message" role="status">
-          {message}
+          {message || docking}
         </p>
       )}
       <p aria-live="polite" className="sr-only">
